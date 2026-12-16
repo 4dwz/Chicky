@@ -57,6 +57,10 @@ The demo always starts at 10:45 AM Amman time, whatever the real time is, so the
 
 A 5-minute script in Jordanian Arabic is in [`docs/demo-script-ar.md`](docs/demo-script-ar.md).
 
+## Why it is built this way
+
+The reasons behind the main decisions (data on the phone, rules, right-to-left, design, alarms, what is demo-only) are in [`docs/WHY.md`](docs/WHY.md).
+
 ## What was tested
 
 - 21 unit tests for the rules (status, alarms, roles, report, shortages, reset): `npm test`
