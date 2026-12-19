@@ -144,7 +144,17 @@ export interface Repository {
   listShortageItems(userId: string, branchId?: string): Promise<ShortageItem[]>;
   listShortages(userId: string): Promise<ShortageRequest[]>;
   createShortage(userId: string, input: { itemId: string; qty: number; urgent: boolean }): Promise<ShortageRequest>;
-  advanceShortage(userId: string, id: string): Promise<void>;
+  /** Next step. When moving to 'sent', sentQty is what actually left the warehouse (defaults to the requested qty). */
+  advanceShortage(userId: string, id: string, opts?: { sentQty?: number }): Promise<void>;
+  /** Back one step, after a mistaken press. Kept in the history. */
+  undoShortage(userId: string, id: string): Promise<void>;
+  /** Warehouse corrects the sent quantity before the branch confirms receipt. */
+  updateSentQty(userId: string, id: string, sentQty: number): Promise<void>;
+  /** Warehouse records a send the branch did not ask for. Starts at 'sent'. */
+  createWarehouseSend(
+    userId: string,
+    input: { branchId: string; itemId: string; qty: number; note?: string },
+  ): Promise<ShortageRequest>;
 
   // Demo controls (not in the real app)
   demoInfo(): DemoInfo;

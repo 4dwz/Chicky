@@ -605,19 +605,101 @@ export class LocalRepository implements Repository {
     return req;
   }
 
-  async advanceShortage(userId: string, id: string) {
-    const u = this.user(userId);
+  /** Who may make (or take back) the step that leads to `to`. */
+  private canDoShortageStep(u: User, s: ShortageRequest, to: ShortageStatus) {
+    if (u.role === 'warehouse' || u.role === 'owner') return true;
+    // The branch that asked may confirm it was received.
+    return to === 'received' && u.branchId === s.branchId;
+  }
+
+  private shortage(id: string) {
     const s = this.db.shortages.find((x) => x.id === id);
     if (!s) throw new Error('not_found');
+    return s;
+  }
+
+  async advanceShortage(userId: string, id: string, opts?: { sentQty?: number }) {
+    const u = this.user(userId);
+    const s = this.shortage(id);
     const next = SHORTAGE_FLOW[SHORTAGE_FLOW.indexOf(s.status) + 1];
     if (!next) return;
-    const isWarehouse = u.role === 'warehouse' || u.role === 'owner';
-    // The branch that asked may confirm it was received.
-    const isReceiver = next === 'received' && u.branchId === s.branchId;
-    if (!isWarehouse && !isReceiver) throw new AccessError();
+    if (!this.canDoShortageStep(u, s, next)) throw new AccessError();
+    const entry: ShortageRequest['history'][number] = { status: next, at: this.now(), by: userId };
+    if (next === 'sent') {
+      const sentQty = opts?.sentQty ?? s.qty;
+      if (!(sentQty > 0)) throw new Error('qty_required');
+      s.sentQty = sentQty;
+      entry.qty = sentQty;
+    }
     s.status = next;
-    s.history.push({ status: next, at: this.now(), by: userId });
+    s.history.push(entry);
     this.changed();
+  }
+
+  async undoShortage(userId: string, id: string) {
+    const u = this.user(userId);
+    const s = this.shortage(id);
+    if (!this.canDoShortageStep(u, s, s.status)) throw new AccessError();
+    // A send the branch never asked for has no earlier step: undoing it removes it.
+    if (s.origin === 'warehouse' && s.status === 'sent') {
+      this.db.shortages = this.db.shortages.filter((x) => x.id !== id);
+      this.changed();
+      return;
+    }
+    const prev = SHORTAGE_FLOW[SHORTAGE_FLOW.indexOf(s.status) - 1];
+    if (!prev) throw new Error('nothing_to_undo');
+    if (s.status === 'sent') s.sentQty = undefined;
+    s.status = prev;
+    s.history.push({ status: prev, at: this.now(), by: userId, action: 'undo' });
+    this.changed();
+  }
+
+  async updateSentQty(userId: string, id: string, sentQty: number) {
+    const u = this.user(userId);
+    const s = this.shortage(id);
+    if (u.role !== 'warehouse' && u.role !== 'owner') throw new AccessError();
+    if (s.status !== 'sent') throw new Error('not_sent');
+    if (!(sentQty > 0)) throw new Error('qty_required');
+    if (s.sentQty === sentQty) return;
+    s.sentQty = sentQty;
+    if (s.origin === 'warehouse') s.qty = sentQty;
+    s.history.push({ status: 'sent', at: this.now(), by: userId, action: 'qty', qty: sentQty });
+    this.changed();
+  }
+
+  async createWarehouseSend(userId: string, input: { branchId: string; itemId: string; qty: number; note?: string }) {
+    const u = this.user(userId);
+    if (u.role !== 'warehouse' && u.role !== 'owner') throw new AccessError();
+    const branch = this.db.branches.find((b) => b.id === input.branchId);
+    if (!branch) throw new Error('not_found');
+    const items = await this.listShortageItems(userId, branch.id);
+    const item = items.find((i) => i.id === input.itemId);
+    if (!item) throw new AccessError('item_not_for_branch');
+    if (!(input.qty > 0)) throw new Error('qty_required');
+    const section =
+      this.db.sections.find((sec) => branch.sectionIds.includes(sec.id) && item.sectionKeys.includes(sec.key)) ??
+      this.db.sections.find((sec) => item.sectionKeys.includes(sec.key))!;
+    const now = this.now();
+    const note = input.note?.trim() || undefined;
+    const req: ShortageRequest = {
+      id: newId('short'),
+      companyId: u.companyId,
+      branchId: branch.id,
+      sectionId: section.id,
+      itemId: item.id,
+      qty: input.qty,
+      sentQty: input.qty,
+      urgent: false,
+      origin: 'warehouse',
+      note,
+      status: 'sent',
+      createdBy: userId,
+      createdAt: now,
+      history: [{ status: 'sent', at: now, by: userId, qty: input.qty }],
+    };
+    this.db.shortages.push(req);
+    this.changed();
+    return req;
   }
 
   // ---------------- demo ----------------

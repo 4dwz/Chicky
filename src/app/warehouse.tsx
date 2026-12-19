@@ -4,7 +4,7 @@ import { Redirect, router } from 'expo-router';
 import { useQuery, useRepo } from '../data/RepoProvider';
 import { useI18n } from '../i18n';
 import { ShortageStatus } from '../data/types';
-import { Header, Screen, Segmented } from '../ui/components';
+import { Button, Header, Screen, Segmented } from '../ui/components';
 import { space } from '../ui/theme';
 import { useCatalog, useLabels } from '../ui/labels';
 import { SHORTAGE_FLOW, ShortageList } from '../ui/shortages';
@@ -34,6 +34,14 @@ export default function Warehouse() {
         />
       }
     >
+      <Button
+        testID="warehouse-send-btn"
+        variant="light"
+        icon="truck-fast-outline"
+        label={t('warehouseSend')}
+        onPress={() => router.push('/warehouse-send')}
+        style={{ marginBottom: space.md }}
+      />
       <Segmented value={status} onChange={setStatus} options={SHORTAGE_FLOW.map((s) => ({ value: s, label: t(`sh_${s}`), badge: count(s) }))} />
       <View style={{ marginTop: space.lg }}>
         <ShortageList statuses={[status]} showBranch />
