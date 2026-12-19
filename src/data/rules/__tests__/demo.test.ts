@@ -254,6 +254,60 @@ describe('shortages', () => {
     assert.deepEqual(final.history.map((h) => h.status), ['new', 'preparing', 'sent', 'received']);
     assert.ok(!(await repo.listShortages('u_omar')).some((s) => s.id === req.id));
   });
+
+  test('a mistaken step can be undone, and the undo stays in the history', async () => {
+    const items = await repo.listShortageItems('u_yousef');
+    const dough = items.find((i) => i.name.en === 'Pizza dough')!;
+    const req = await repo.createShortage('u_yousef', { itemId: dough.id, qty: 5, urgent: false });
+    await assert.rejects(repo.undoShortage('u_samer', req.id), /nothing_to_undo/);
+    await repo.advanceShortage('u_owner', req.id);
+    await repo.undoShortage('u_owner', req.id);
+    let s = (await repo.listShortages('u_owner')).find((x) => x.id === req.id)!;
+    assert.equal(s.status, 'new');
+    assert.deepEqual(s.history.map((h) => [h.status, h.action]), [['new', undefined], ['preparing', undefined], ['new', 'undo']]);
+    // The branch may take back its own "received", but not the warehouse steps.
+    await repo.advanceShortage('u_samer', req.id);
+    await repo.advanceShortage('u_samer', req.id, { sentQty: 4 });
+    await assert.rejects(repo.undoShortage('u_yousef', req.id), AccessError);
+    await repo.advanceShortage('u_yousef', req.id);
+    await repo.undoShortage('u_yousef', req.id);
+    s = (await repo.listShortages('u_owner')).find((x) => x.id === req.id)!;
+    assert.equal(s.status, 'sent');
+    assert.equal(s.sentQty, 4);
+  });
+
+  test('warehouse records what it really sent and can correct it before receipt', async () => {
+    const items = await repo.listShortageItems('u_yousef');
+    const cheese = items.find((i) => i.name.en === 'Mozzarella')!;
+    const req = await repo.createShortage('u_yousef', { itemId: cheese.id, qty: 40, urgent: true });
+    await repo.advanceShortage('u_samer', req.id);
+    await assert.rejects(repo.advanceShortage('u_samer', req.id, { sentQty: 0 }), /qty_required/);
+    await repo.advanceShortage('u_samer', req.id, { sentQty: 30 });
+    await assert.rejects(repo.updateSentQty('u_yousef', req.id, 40), AccessError);
+    await repo.updateSentQty('u_samer', req.id, 28);
+    const s = (await repo.listShortages('u_yousef')).find((x) => x.id === req.id)!;
+    assert.equal(s.qty, 40);
+    assert.equal(s.sentQty, 28);
+    assert.deepEqual(s.history.slice(-2).map((h) => [h.action, h.qty]), [[undefined, 30], ['qty', 28]]);
+    await repo.advanceShortage('u_yousef', req.id);
+    await assert.rejects(repo.updateSentQty('u_samer', req.id, 30), /not_sent/);
+  });
+
+  test('warehouse can send without a request; the branch sees it and confirms it', async () => {
+    const items = await repo.listShortageItems('u_samer', 'khalda-top');
+    const cups = items.find((i) => i.name.en === 'Cola cups')!;
+    await assert.rejects(repo.createWarehouseSend('u_omar', { branchId: 'khalda-top', itemId: cups.id, qty: 3 }), AccessError);
+    const req = await repo.createWarehouseSend('u_samer', { branchId: 'khalda-top', itemId: cups.id, qty: 3, note: '  extra  ' });
+    assert.equal(req.status, 'sent');
+    assert.equal(req.origin, 'warehouse');
+    assert.equal(req.note, 'extra');
+    assert.ok((await repo.listShortages('u_owner')).some((x) => x.id === req.id));
+    const manager = (await repo.getCatalog('u_owner')).users.find((u) => u.role === 'manager' && u.branchId === 'khalda-top')!;
+    assert.ok((await repo.listShortages(manager.id)).some((x) => x.id === req.id));
+    // A mistaken unrequested send is simply removed.
+    await repo.undoShortage('u_samer', req.id);
+    assert.ok(!(await repo.listShortages('u_owner')).some((x) => x.id === req.id));
+  });
 });
 
 describe('reset', () => {

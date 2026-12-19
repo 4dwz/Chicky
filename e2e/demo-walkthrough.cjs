@@ -236,6 +236,8 @@ function check(name, ok, detail = '') {
     await tap(tab);
     const c = page.locator('[data-testid^="shortage-"]').filter({ hasText: 'موزاريلا' }).filter({ hasText: '3 كيلو' }).first();
     await c.locator('[data-testid^="advance-"]').click();
+    // Moving to "sent" first asks how much is really going out (defaults to the requested amount).
+    if (tab === 'tab-preparing') await c.locator('[data-testid^="confirm-sent-"]').click();
     await page.waitForTimeout(300);
   }
   await tap('tab-received');

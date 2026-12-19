@@ -209,18 +209,34 @@ export interface ShortageItem {
 
 export type ShortageStatus = 'new' | 'preparing' | 'sent' | 'received';
 
+export interface ShortageHistoryEntry {
+  status: ShortageStatus;
+  at: number;
+  by: string;
+  /** 'undo': stepped back after a mistaken press. 'qty': the sent quantity was changed. */
+  action?: 'undo' | 'qty';
+  /** Sent quantity at this step (set when sending and when it is changed). */
+  qty?: number;
+}
+
 export interface ShortageRequest {
   id: string;
   companyId: string;
   branchId: string;
   sectionId: string;
   itemId: string;
+  /** Requested quantity. For a warehouse send without a request, the sent quantity. */
   qty: number;
+  /** What the warehouse actually sent. Missing until it is sent. */
+  sentQty?: number;
   urgent: boolean;
+  /** 'warehouse': sent without a request from the branch. */
+  origin?: 'branch' | 'warehouse';
+  note?: string;
   status: ShortageStatus;
   createdBy: string;
   createdAt: number;
-  history: { status: ShortageStatus; at: number; by: string }[];
+  history: ShortageHistoryEntry[];
 }
 
 export interface Settings {

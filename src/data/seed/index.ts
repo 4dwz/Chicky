@@ -30,7 +30,7 @@ import {
   users,
 } from './catalog';
 
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 export const DEMO_START_TIME = '10:45';
 
 const PROFILE: Record<string, { onTime: number; late: number }> = {
@@ -279,8 +279,13 @@ export function createSeedDB(realNow: number): DB {
     createdBy: string,
     createdAt: number,
     steps: [ShortageStatus, number, string][],
+    sentQty?: number,
   ) => {
-    const history = [{ status: 'new' as ShortageStatus, at: createdAt, by: createdBy }, ...steps.map(([status, at, by]) => ({ status, at, by }))];
+    const history: ShortageRequest['history'] = [
+      { status: 'new', at: createdAt, by: createdBy },
+      ...steps.map(([status, at, by]) => (status === 'sent' ? { status, at, by, qty: sentQty ?? qty } : { status, at, by })),
+    ];
+    const sent = steps.some(([status]) => status === 'sent');
     const req: ShortageRequest = {
       id: id('short'),
       companyId: COMPANY_ID,
@@ -288,6 +293,7 @@ export function createSeedDB(realNow: number): DB {
       sectionId,
       itemId: itemIdByEnglish(itemEn),
       qty,
+      sentQty: sent ? (sentQty ?? qty) : undefined,
       urgent,
       status: history[history.length - 1].status,
       createdBy,
@@ -301,10 +307,38 @@ export function createSeedDB(realNow: number): DB {
   shortage('tabarbour', 'sec_burger', 'Burger buns', 120, true, 'u_ibrahim', t('10:20'), []);
   shortage('khalda-sedeen', 'sec_burger', 'Angus patties', 60, false, 'u_ahmad', t('10:10'), []);
   shortage('tabarbour', 'sec_pizza', 'Pizza dough', 15, true, 'u_laith', t('09:55'), [['preparing', t('10:15'), 'u_samer']]);
-  shortage('yasmeen', 'sec_chicken', 'Chicken pieces', 40, false, 'u_anas', t('22:10', -1), [
-    ['preparing', t('08:30'), 'u_samer'],
-    ['sent', t('09:40'), 'u_samer'],
-  ]);
+  // Asked for 40, the warehouse only had 30.
+  shortage(
+    'yasmeen',
+    'sec_chicken',
+    'Chicken pieces',
+    40,
+    false,
+    'u_anas',
+    t('22:10', -1),
+    [
+      ['preparing', t('08:30'), 'u_samer'],
+      ['sent', t('09:40'), 'u_samer'],
+    ],
+    30,
+  );
+  // Sent by the warehouse without a request.
+  db.shortages.push({
+    id: id('short'),
+    companyId: COMPANY_ID,
+    branchId: 'khalda-sedeen',
+    sectionId: 'sec_burger',
+    itemId: itemIdByEnglish('Fries'),
+    qty: 4,
+    sentQty: 4,
+    urgent: false,
+    origin: 'warehouse',
+    note: 'تجهيز للويكند',
+    status: 'sent',
+    createdBy: 'u_samer',
+    createdAt: t('09:20'),
+    history: [{ status: 'sent', at: t('09:20'), by: 'u_samer', qty: 4 }],
+  });
   shortage('khalda-top', 'sec_cashier', 'Cola cups', 5, false, 'u_lina', t('18:00', -1), [
     ['preparing', t('19:00', -1), 'u_samer'],
     ['sent', t('20:30', -1), 'u_samer'],

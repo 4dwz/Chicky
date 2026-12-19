@@ -63,7 +63,7 @@ The reasons behind the main decisions (data on the phone, rules, right-to-left, 
 
 ## What was tested
 
-- 21 unit tests for the rules (status, alarms, roles, report, shortages, reset): `npm test`
+- 24 unit tests for the rules (status, alarms, roles, report, shortages, reset): `npm test`
 - A browser walkthrough of all 8 demo steps, the role limits, out-of-range temperature and reset: 32 of 32 checks pass. It runs on the web build with a fake camera: `node e2e/demo-walkthrough.cjs <screenshot-folder>` while `npx expo start --web` runs.
 - Typecheck (`npm run typecheck`) and lint (`npx expo lint`) pass.
 - Android and iOS bundles build (`npx expo export -p android -p ios`).

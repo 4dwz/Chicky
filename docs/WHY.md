@@ -97,6 +97,9 @@ The 4 branches:
 
 - An employee sees only items that their branch's brands use and their own section uses. For example, a pizza employee sees mozzarella but not burger-only Swiss cheese.
 - Status steps: new → preparing → sent → received. The warehouse moves the steps; the branch can confirm "received".
+- Any step pressed by mistake can be undone ("Undo last step"). The undo is kept in the request's history, so nothing disappears quietly.
+- When moving to "sent", the warehouse enters what actually left (it starts at the requested amount). If 40 kg was asked for and only 30 kg was left, the card shows "Requested 40 · Sent 30" and "10 kg short". The warehouse can still correct the amount until the branch confirms receipt.
+- The warehouse can record a send nobody asked for ("Send without a request"). It starts at "sent", is marked "Not requested", and the branch confirms it like any other delivery, so the owner sees every movement.
 - This replaces the shortages WhatsApp group. The other 7 WhatsApp groups appear in the app as "in the full version".
 
 ## Demo-only parts (removed in the real app)
@@ -109,7 +112,7 @@ The 4 branches:
 
 ## How it was tested
 
-- `npm test`: 21 unit tests on the rules (status, alarms, roles, report, shortages, reset).
+- `npm test`: 24 unit tests on the rules (status, alarms, roles, report, shortages, reset).
 - `e2e/demo-walkthrough.cjs`: a Playwright run on the web build at phone size with a fake camera, covering all 8 demo steps, the role limits, the out-of-range temperature and the reset: 32 checks. Screens carry `testID`s for this.
 - Typecheck (`npm run typecheck`), lint (`npx expo lint`) and Android/iOS bundling (`npx expo export -p android -p ios`).
 - **Not yet tested on a real phone.** The camera, QR scanner, sound, vibration and right-to-left layout need a check on a real iPhone and Android.
