@@ -1,84 +1,118 @@
 import React, { useState } from 'react';
-import { Modal, Pressable, View } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { View } from 'react-native';
+import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useQuery, useRepo } from '../../data/RepoProvider';
-import { useI18n } from '../../i18n';
+import { temp, useI18n } from '../../i18n';
 import { CompleteResult } from '../../data/repository';
 import { TaskView } from '../../data/types';
-import {
-  Button,
-  Card,
-  Header,
-  Icon,
-  IconName,
-  Pill,
-  PhotoView,
-  Row,
-  Screen,
-  SkeletonList,
-  StatusPill,
-  Toast,
-  Txt,
-} from '../../ui/components';
+import { Button, Card, ConfirmSheet, EmptyState, ErrorState, Header, Icon, IconName, PhotoView, Pill, Row, Screen, SkeletonList, StatusPill, Toast, Txt } from '../../ui/components';
 import { colors, radius, space } from '../../ui/theme';
 import { useCatalog, useLabels } from '../../ui/labels';
 import { CameraCapture } from '../../ui/CameraCapture';
 import { QrScanner } from '../../ui/QrScanner';
-import { NumberPad } from '../../ui/NumberPad';
+import { NumberPad, parseTemp } from '../../ui/NumberPad';
+import { Guard, useLeaveGuard } from '../../ui/Guard';
+import { buzz, goBack, useAction } from '../../ui/useAction';
+import { MIN } from '../../lib/time';
 
 export default function TaskScreen() {
+  const { t } = useI18n();
+  // Opening another task starts clean: nothing typed for one task may end up in the next.
   const { key } = useLocalSearchParams<{ key: string }>();
+  return (
+    <Guard roles={['employee', 'manager', 'owner']} title={t('taskLabel')}>
+      <TaskLoader key={key} taskKey={key} />
+    </Guard>
+  );
+}
+
+function TaskLoader({ taskKey }: { taskKey: string }) {
   const { user } = useRepo();
   const { t } = useI18n();
   const catalog = useCatalog();
   const L = useLabels(catalog.data);
-  const task = useQuery((r) => (user && key ? r.getTask(user.id, key) : Promise.resolve(null)), [user?.id, key], { live: true });
+  const task = useQuery((r) => r.getTask(user!.id, taskKey), [user?.id, taskKey], { live: true });
   const [result, setResult] = useState<CompleteResult | null>(null);
 
-  const title = task.data ? L.taskName(task.data.template) : ' ';
-  return (
-    <Screen testID="task-screen" header={<Header back title={title} subtitle={task.data ? L.sectionName(task.data.sectionId) : undefined} />}>
-      {task.error ? (
-        <Toast tone="accent" text={t('notAllowed')} />
-      ) : task.loading || !catalog.data ? (
-        <SkeletonList rows={3} />
-      ) : !task.data ? (
-        <Txt>{t('none')}</Txt>
-      ) : result ? (
-        <ResultView view={task.data} result={result} />
-      ) : (
-        <TaskBody view={task.data} onDone={setResult} />
-      )}
-    </Screen>
-  );
+  const title = task.data ? L.taskName(task.data.template) : t('taskLabel');
+  if (task.error || task.loading || !catalog.data || !task.data) {
+    return (
+      <Screen testID="task-screen" header={<Header back title={title} />}>
+        {task.error ? (
+          <ErrorState error={task.error} onRetry={task.reload} />
+        ) : task.loading || !catalog.data ? (
+          <SkeletonList rows={3} />
+        ) : (
+          <>
+            <EmptyState icon="clipboard-remove-outline" text={t('errTaskGone')} />
+            <Button label={t('back')} onPress={goBack} />
+          </>
+        )}
+      </Screen>
+    );
+  }
+  if (result) return <ResultView view={task.data} result={result} title={title} />;
+  const canDo = user?.role === 'employee' && !task.data.completion && ['open', 'due', 'overdue'].includes(task.data.status);
+  return canDo ? <DoTask view={task.data} title={title} onDone={setResult} /> : <ReadTask view={task.data} title={title} />;
 }
 
-function Step({ n, title, done, children }: { n: number; title: string; done: boolean; children: React.ReactNode }) {
+function Facts({ view }: { view: TaskView }) {
+  const { now } = useRepo();
+  const { t, tl, duration } = useI18n();
+  const catalog = useCatalog();
+  const L = useLabels(catalog.data);
+  const tpl = view.template;
   return (
-    <Card style={{ gap: space.md, borderColor: done ? colors.primary : colors.border, borderWidth: done ? 1.5 : 1 }}>
-      <Row gap={space.sm}>
-        <View
-          style={{
-            width: 30,
-            height: 30,
-            borderRadius: 15,
-            backgroundColor: done ? colors.primary : colors.neutralSoft,
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-        >
-          {done ? <Icon name="check" size={18} color="#fff" /> : <Txt weight="bold">{n}</Txt>}
-        </View>
-        <Txt weight="bold" style={{ flex: 1 }}>
-          {title}
-        </Txt>
+    <View style={{ gap: space.sm }}>
+      <Row gap={space.sm} wrap>
+        <StatusPill status={view.status} />
+        {view.isRecheck ? <Pill tone="danger" label={t('recheck')} icon="refresh" /> : null}
+        <Txt weight="medium">{t('dueAt', { time: L.clock(view.dueAt) })}</Txt>
+        {view.status === 'overdue' ? (
+          <Txt weight="semibold" color={colors.danger}>
+            {t('minutesLate', { n: duration(Math.floor((now - view.dueAt) / MIN)) })}
+          </Txt>
+        ) : null}
       </Row>
-      {children}
-    </Card>
+      {tpl.instruction || tpl.exampleImage ? (
+        <Row gap={space.md} align="flex-start">
+          {tpl.exampleImage ? <PhotoView photo={{ kind: 'sample', key: tpl.exampleImage }} style={{ width: 88, height: 66 }} /> : null}
+          <View style={{ flex: 1 }}>
+            <Txt size="xs" weight="semibold" color={colors.muted}>
+              {t(tl(tpl.instruction) ? 'instruction' : 'example')}
+            </Txt>
+            {tpl.instruction ? <Txt size="sm">{tl(tpl.instruction)}</Txt> : null}
+          </View>
+        </Row>
+      ) : null}
+      {tpl.restrictedPhoto ? (
+        <Row gap={6}>
+          <Icon name="lock-outline" size={20} color={colors.muted} />
+          <Txt size="sm" color={colors.muted} style={{ flex: 1 }}>
+            {t('restrictedNote')}
+          </Txt>
+        </Row>
+      ) : null}
+    </View>
   );
 }
 
-function TaskBody({ view, onDone }: { view: TaskView; onDone: (r: CompleteResult) => void }) {
+function StepLine({ n, title, done, right }: { n: number; title: string; done: boolean; right?: React.ReactNode }) {
+  return (
+    <Row gap={space.md} style={{ minHeight: 48 }}>
+      <View style={{ width: 32, height: 32, borderRadius: radius, backgroundColor: done ? colors.primary : colors.neutralSoft, alignItems: 'center', justifyContent: 'center' }}>
+        {done ? <Icon name="check-bold" size={20} color="#fff" /> : <Txt weight="bold">{n}</Txt>}
+      </View>
+      <Txt weight="bold" style={{ flex: 1 }}>
+        {title}
+      </Txt>
+      {right}
+    </Row>
+  );
+}
+
+/** Steps on top, one big button at the bottom that is always the next thing to do. */
+function DoTask({ view, title, onDone }: { view: TaskView; title: string; onDone: (r: CompleteResult) => void }) {
   const { repo, user } = useRepo();
   const { t, tl } = useI18n();
   const catalog = useCatalog();
@@ -87,244 +121,234 @@ function TaskBody({ view, onDone }: { view: TaskView; onDone: (r: CompleteResult
   const device = L.device(tpl.deviceId);
   const [photoUri, setPhotoUri] = useState<string | null>(null);
   const [qrDone, setQrDone] = useState(false);
-  const [temp, setTemp] = useState('');
-  const [camera, setCamera] = useState(false);
-  const [qr, setQr] = useState(false);
-  const [privacy, setPrivacy] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [typed, setTyped] = useState('');
+  const [open, setOpen] = useState<'camera' | 'qr' | 'check' | null>(null);
+  const action = useAction();
+  const guard = useLeaveGuard(!!photoUri);
 
-  const isEmployee = user?.role === 'employee';
-  const actionable = isEmployee && !view.completion && (view.status === 'open' || view.status === 'due' || view.status === 'overdue');
-  const tempNum = temp === '' || temp === '-' ? undefined : Number(temp);
-  const outOfRange = device && tempNum !== undefined && (tempNum < device.min || tempNum > device.max);
-  const ready = (!tpl.requirePhoto || !!photoUri) && (!tpl.qrCode || qrDone) && (!device || tempNum !== undefined);
+  const reading = parseTemp(typed);
+  const outOfRange = !!device && reading !== undefined && (reading < device.min || reading > device.max);
+  const range = device ? { min: temp(device.min), max: temp(device.max) } : { min: '', max: '' };
+  const needsQr = !!tpl.qrCode && !qrDone;
+  const needsPhoto = tpl.requirePhoto && !photoUri;
 
-  const openCamera = () => (tpl.privacyNotice ? setPrivacy(true) : setCamera(true));
-  const finish = async () => {
-    if (!user) return;
-    setSaving(true);
-    setError(null);
-    try {
-      const res = await repo.completeTask(user.id, { instanceKey: view.key, photoUri: photoUri ?? undefined, temperature: tempNum, qrScanned: qrDone });
-      onDone(res);
-    } catch (e) {
-      setError(t('saveFailed') + ` (${(e as Error).message})`);
-    } finally {
-      setSaving(false);
-    }
+  const save = async () => {
+    setOpen(null);
+    let res: CompleteResult | undefined;
+    const ok = await action.run(async () => {
+      res = await repo.completeTask(user!.id, { instanceKey: view.key, photoUri: photoUri ?? undefined, temperature: reading, qrScanned: qrDone });
+    });
+    if (!ok || !res) return;
+    buzz(res.outOfRange ? 'warning' : 'success');
+    onDone(res);
   };
 
   let n = 0;
   return (
-    <View style={{ gap: space.md }}>
-      <Card style={{ gap: space.sm }}>
-        <Row gap={space.sm} wrap>
-          <StatusPill status={view.status} />
-          {view.isRecheck ? <Pill tone="danger" label={t('recheck')} icon="refresh" /> : null}
-          <Txt color={colors.muted}>{t('dueAt', { time: L.clock(view.dueAt) })}</Txt>
-        </Row>
-        {tpl.instruction ? (
-          <Txt size="sm" color={colors.muted}>
-            {tl(tpl.instruction)}
-          </Txt>
-        ) : null}
-        {tpl.exampleImage ? (
-          <Row gap={space.sm}>
-            <PhotoView photo={{ kind: 'sample', key: tpl.exampleImage }} style={{ width: 120, height: 90 }} />
-            <Txt size="sm" color={colors.muted}>
-              {t('example')}
-            </Txt>
-          </Row>
-        ) : null}
-        {tpl.restrictedPhoto ? (
-          <Row gap={6}>
-            <Icon name="lock-outline" size={18} color={colors.muted} />
-            <Txt size="sm" color={colors.muted}>
-              {t('restrictedNote')}
-            </Txt>
-          </Row>
-        ) : null}
-      </Card>
-
-      {view.completion ? (
-        <DoneDetails view={view} />
-      ) : view.status === 'missed' ? (
-        <Toast tone="danger" text={t('taskMissed')} />
-      ) : view.status === 'upcoming' ? (
-        <Toast tone="accent" text={t('opensAt', { time: L.clock(view.availableAt) })} />
-      ) : !actionable ? null : (
-        <>
-          {tpl.qrCode ? (
-            <Step n={++n} title={t('scanQr')} done={qrDone}>
-              {qrDone ? (
-                <Pill tone="primary" icon="check-circle" label={t('scanned')} />
-              ) : (
-                <Button testID="scan-qr" icon="qrcode-scan" label={t('scanBtn')} onPress={() => setQr(true)} />
-              )}
-            </Step>
-          ) : null}
+    <Screen
+      testID="task-screen"
+      header={<Header back onBack={guard.back} title={title} />}
+      footer={
+        <View style={{ gap: space.sm }}>
+          {action.error ? <Toast tone="accent" text={action.error} /> : null}
+          {needsQr ? (
+            <Button testID="scan-qr" icon="qrcode-scan" label={t('scanBtn')} onPress={() => setOpen('qr')} />
+          ) : needsPhoto ? (
+            <Button testID="open-camera" icon="camera" label={t('openCamera')} onPress={() => setOpen('camera')} />
+          ) : (
+            <Button
+              testID="finish-task"
+              icon="check-bold"
+              label={t('finish')}
+              disabled={!!device && reading === undefined}
+              loading={action.busy}
+              onPress={() => (outOfRange ? setOpen('check') : void save())}
+            />
+          )}
+        </View>
+      }
+    >
+      <Stack.Screen options={{ gestureEnabled: !photoUri }} />
+      <View style={{ gap: space.md }}>
+        <Facts view={view} />
+        <Card style={{ paddingVertical: space.sm }}>
+          {tpl.qrCode ? <StepLine n={++n} title={qrDone ? t('scanned') : t('scanQr')} done={qrDone} /> : null}
           {tpl.requirePhoto ? (
-            <Step n={++n} title={t('takePhoto')} done={!!photoUri}>
-              {photoUri ? (
-                <Row gap={space.md}>
-                  <PhotoView testID="taken-photo" photo={{ kind: 'uri', uri: photoUri }} style={{ width: 120, height: 120 }} />
-                  <Button size="md" variant="outline" icon="camera-retake" label={t('retake')} onPress={openCamera} style={{ flex: 1 }} />
-                </Row>
-              ) : (
-                <Button testID="open-camera" icon="camera" label={t('openCamera')} onPress={openCamera} />
-              )}
-            </Step>
+            <StepLine
+              n={++n}
+              title={photoUri ? t('photoTaken') : t('takePhoto')}
+              done={!!photoUri}
+              right={
+                photoUri ? (
+                  <Row gap={space.sm}>
+                    <PhotoView testID="taken-photo" photo={{ kind: 'uri', uri: photoUri }} style={{ width: 64, height: 48 }} />
+                    <Button size="sm" variant="light" label={t('retake')} onPress={() => setOpen('camera')} />
+                  </Row>
+                ) : null
+              }
+            />
           ) : null}
           {device ? (
-            <Step n={++n} title={`${t('enterTemp')} · ${tl(device.name)}`} done={tempNum !== undefined && !outOfRange}>
-              <Txt size="sm" color={outOfRange ? colors.danger : colors.muted} weight={outOfRange ? 'semibold' : 'regular'}>
-                {t('allowed', { min: device.min, max: device.max })}
+            <View style={{ gap: space.sm }}>
+              <StepLine n={++n} title={`${t('enterTemp')}: ${tl(device.name)}`} done={reading !== undefined && !outOfRange} />
+              <Txt size="sm" color={outOfRange ? colors.danger : colors.muted} weight={outOfRange ? 'bold' : 'medium'}>
+                {t('allowed', range)}
               </Txt>
-              <NumberPad value={temp} onChange={setTemp} outOfRange={!!outOfRange} />
-            </Step>
+              <NumberPad value={typed} onChange={setTyped} outOfRange={outOfRange} />
+            </View>
           ) : null}
-          {error ? <Toast tone="accent" text={error} /> : null}
-          <Button testID="finish-task" icon="check-bold" label={t('finish')} disabled={!ready} loading={saving} onPress={finish} />
-        </>
-      )}
+        </Card>
+      </View>
 
-      <PrivacyNotice
-        visible={privacy}
-        onOk={() => {
-          setPrivacy(false);
-          setCamera(true);
-        }}
-        onCancel={() => setPrivacy(false)}
+      {guard.sheet}
+      <ConfirmSheet
+        visible={open === 'check'}
+        title={t('checkTempTitle', { temp: temp(reading ?? 0) })}
+        body={t('checkTempBody', range)}
+        yes={t('checkTempYes')}
+        no={t('checkTempNo')}
+        onYes={() => void save()}
+        onNo={() => setOpen(null)}
       />
       <CameraCapture
-        visible={camera}
+        visible={open === 'camera'}
+        privacyNotice={tpl.privacyNotice}
         initialFacing={tpl.restrictedPhoto ? 'front' : 'back'}
-        onClose={() => setCamera(false)}
+        onClose={() => setOpen(null)}
         onCapture={(uri) => {
           setPhotoUri(uri);
-          setCamera(false);
+          setOpen(null);
         }}
       />
       {tpl.qrCode ? (
         <QrScanner
-          visible={qr}
+          visible={open === 'qr'}
           expected={tpl.qrCode}
-          onClose={() => setQr(false)}
+          onClose={() => setOpen(null)}
           onScanned={() => {
             setQrDone(true);
-            setQr(false);
+            setOpen(null);
           }}
         />
       ) : null}
-    </View>
+    </Screen>
   );
 }
 
-function PrivacyNotice({ visible, onOk, onCancel }: { visible: boolean; onOk: () => void; onCancel: () => void }) {
-  const { t } = useI18n();
-  return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
-      <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'center', padding: space.lg }}>
-        <Card style={{ gap: space.md, borderColor: colors.accent, borderWidth: 2, backgroundColor: colors.accentSoft }} testID="privacy-notice">
-          <Row gap={space.sm}>
-            <Icon name="account-off-outline" size={30} color={colors.text} />
-            <Txt size="lg" weight="bold" style={{ flex: 1 }}>
-              {t('privacyTitle')}
-            </Txt>
-          </Row>
-          <Txt size="lg">{t('privacyBody')}</Txt>
-          <Button testID="privacy-ok" icon="camera" label={t('privacyOk')} onPress={onOk} />
-          <Pressable onPress={onCancel} style={{ paddingVertical: space.sm }}>
-            <Txt align="center" color={colors.muted}>
-              {t('cancel')}
-            </Txt>
-          </Pressable>
-        </Card>
-      </View>
-    </Modal>
-  );
-}
-
-function DoneDetails({ view }: { view: TaskView }) {
+/** Finished, missed or not open yet: nothing to do here, only to read. */
+function ReadTask({ view, title }: { view: TaskView; title: string }) {
   const { t } = useI18n();
   const catalog = useCatalog();
   const L = useLabels(catalog.data);
-  const c = view.completion!;
+  const c = view.completion;
   const device = L.device(view.template.deviceId);
   return (
-    <Card style={{ gap: space.sm }}>
-      <Txt weight="semibold">{t('completedBy', { name: L.userName(c.userId), time: L.clock(c.doneAt) })}</Txt>
-      {c.temperature !== undefined ? (
-        <Row gap={space.sm}>
-          <Icon name="thermometer" color={c.outOfRange ? colors.danger : colors.muted} />
-          <Txt weight="bold" color={c.outOfRange ? colors.danger : colors.text}>
-            {c.temperature} °C
-          </Txt>
-          {device ? (
-            <Txt size="sm" color={colors.muted}>
-              ({t('allowed', { min: device.min, max: device.max })})
-            </Txt>
-          ) : null}
-        </Row>
-      ) : null}
-      {c.uploadedLate ? <Pill tone="accent" label={t('uploadedLate')} /> : null}
-      {c.photo ? <PhotoView photo={c.photo} style={{ width: '100%', aspectRatio: 4 / 3 }} /> : null}
-    </Card>
+    <Screen testID="task-screen" header={<Header back title={title} />}>
+      <View style={{ gap: space.md }}>
+        {view.status === 'missed' ? <Toast tone="danger" text={t('taskMissed')} /> : null}
+        {view.status === 'upcoming' ? <Toast tone="accent" text={t('opensAt', { time: L.clock(view.availableAt) })} /> : null}
+        <Facts view={view} />
+        {c ? (
+          <Card style={{ gap: space.sm }}>
+            <Txt weight="semibold">{t('completedBy', { name: L.userName(c.userId), time: L.clock(c.doneAt) })}</Txt>
+            {c.temperature !== undefined ? (
+              <Row gap={space.sm}>
+                <Icon name="thermometer" size={28} color={c.outOfRange ? colors.danger : colors.muted} />
+                <Txt size="xl" weight="display" color={c.outOfRange ? colors.danger : colors.text}>
+                  {temp(c.temperature)}
+                </Txt>
+                {device ? (
+                  <Txt size="sm" color={colors.muted}>
+                    {t('allowed', { min: temp(device.min), max: temp(device.max) })}
+                  </Txt>
+                ) : null}
+              </Row>
+            ) : null}
+            {c.uploadedLate ? <Pill tone="accent" label={t('uploadedLate')} /> : null}
+            {c.photo ? <PhotoView photo={c.photo} style={{ width: '100%', aspectRatio: 4 / 3 }} /> : null}
+          </Card>
+        ) : null}
+        <Button variant="outline" label={t('back')} onPress={goBack} />
+      </View>
+    </Screen>
   );
 }
 
-function ResultView({ view, result }: { view: TaskView; result: CompleteResult }) {
+function ResultView({ view, result, title }: { view: TaskView; result: CompleteResult; title: string }) {
+  const { user } = useRepo();
   const { t, tl } = useI18n();
   const catalog = useCatalog();
-  const grace = (catalog.data?.settings.onTimeGraceMin ?? 5) * 60_000;
-  const onTime = result.completion.doneAt <= view.dueAt + grace;
+  const L = useLabels(catalog.data);
+  const onTime = result.completion.doneAt <= view.dueAt + (catalog.data?.settings.onTimeGraceMin ?? 5) * MIN;
+  // Mid-rush there is often a second task waiting: go straight to it.
+  const mine = useQuery((r) => r.getMyTasks(user!.id), [user?.id], { live: true });
+  const next = mine.data?.find((v) => v.status === 'due' || v.status === 'overdue');
+  const go = (key: string) => router.replace({ pathname: '/task/[key]', params: { key } });
+  const backButton = <Button testID="back-to-tasks" variant={next || result.recheckKey ? 'outline' : 'primary'} label={t('backToTasks')} onPress={goBack} />;
+
   if (result.outOfRange && result.device) {
     return (
-      <View style={{ gap: space.md }} testID="result-out-of-range">
-        <View style={{ backgroundColor: colors.danger, borderRadius: radius, padding: space.lg, gap: space.sm }}>
-          <Row gap={space.sm}>
-            <Icon name="thermometer-alert" size={32} color="#fff" />
-            <Txt size="xl" weight="bold" color="#fff" style={{ flex: 1 }}>
+      <Screen
+        testID="result-out-of-range"
+        header={<Header back title={title} />}
+        footer={
+          <View style={{ gap: space.sm }}>
+            {result.recheckKey ? <Button testID="do-recheck" icon="refresh" label={t('doRecheck')} onPress={() => go(result.recheckKey!)} /> : null}
+            {backButton}
+          </View>
+        }
+      >
+        <View style={{ gap: space.md }}>
+          <View style={{ backgroundColor: colors.danger, borderRadius: radius, padding: space.lg, gap: space.xs }}>
+            <Txt size="xl" weight="display" color="#fff">
               {t('outOfRangeTitle')}
             </Txt>
-          </Row>
-          <Txt size="lg" color="#fff">
-            {result.completion.temperature} °C · {t('allowed', { min: result.device.min, max: result.device.max })}
-          </Txt>
+            <Txt size="xxl" weight="display" color="#fff" style={{ fontSize: 56, lineHeight: 68 }}>
+              {temp(result.completion.temperature ?? 0)}
+            </Txt>
+            <Txt weight="semibold" color="#fff">
+              {t('allowed', { min: temp(result.device.min), max: temp(result.device.max) })}
+            </Txt>
+          </View>
+          <Card style={{ gap: space.xs }}>
+            <Txt size="lg" weight="bold">
+              {t('fixSteps')}
+            </Txt>
+            <Txt>{tl(result.device.fixSteps)}</Txt>
+          </Card>
+          <InfoLine icon="refresh" text={t('recheckNeeded')} />
+          <InfoLine icon="account-alert" text={t('managerAlerted')} />
         </View>
-        <Card style={{ gap: space.sm }}>
-          <Txt weight="bold">{t('fixSteps')}</Txt>
-          <Txt>{tl(result.device.fixSteps)}</Txt>
-        </Card>
-        <InfoLine icon="account-alert" text={t('managerAlerted')} />
-        <InfoLine icon="refresh" text={t('recheckNeeded')} />
-        {result.recheckKey ? (
-          <Button testID="do-recheck" icon="refresh" label={t('doRecheck')} onPress={() => router.replace({ pathname: '/task/[key]', params: { key: result.recheckKey! } })} />
-        ) : null}
-        <Button variant="outline" label={t('backToTasks')} onPress={() => router.back()} />
-      </View>
+      </Screen>
     );
   }
   return (
-    <View style={{ gap: space.lg, alignItems: 'stretch' }} testID="result-done">
-      <View style={{ alignItems: 'center', gap: space.sm, paddingVertical: space.xl }}>
-        <Icon name={onTime ? 'check-circle' : 'clock-alert-outline'} size={80} color={onTime ? colors.primary : colors.danger} />
-        <Txt size="xl" weight="bold" align="center" color={onTime ? colors.primary : colors.danger}>
+    <Screen
+      testID="result-done"
+      header={<Header back title={title} />}
+      footer={
+        <View style={{ gap: space.sm }}>
+          {next ? <Button testID="next-task" variant="accent" label={t('nextTask', { name: L.taskName(next.template) })} onPress={() => go(next.key)} /> : null}
+          {backButton}
+        </View>
+      }
+    >
+      <View style={{ backgroundColor: onTime ? colors.primary : colors.dangerSoft, borderRadius: radius, alignItems: 'center', gap: space.sm, padding: space.xl }}>
+        <Icon name={onTime ? 'check-bold' : 'clock-alert-outline'} size={72} color={onTime ? colors.accent : colors.danger} />
+        <Txt size="xl" weight="display" align="center" color={onTime ? '#fff' : colors.danger}>
           {onTime ? t('doneOnTime') : t('doneLate')}
         </Txt>
       </View>
-      {result.completion.photo ? <PhotoView photo={result.completion.photo} style={{ width: '100%', aspectRatio: 4 / 3 }} /> : null}
-      <Button testID="back-to-tasks" label={t('backToTasks')} onPress={() => router.back()} />
-    </View>
+      {result.completion.photo ? <PhotoView photo={result.completion.photo} style={{ width: '100%', aspectRatio: 4 / 3, marginTop: space.md }} /> : null}
+    </Screen>
   );
 }
 
 function InfoLine({ icon, text }: { icon: IconName; text: string }) {
   return (
-    <Row gap={space.sm} style={{ backgroundColor: colors.dangerSoft, padding: space.md, borderRadius: radius }}>
-      <Icon name={icon} color={colors.danger} />
-      <Txt weight="semibold" color={colors.danger} style={{ flex: 1 }}>
+    <Row gap={space.sm}>
+      <Icon name={icon} size={26} color={colors.danger} />
+      <Txt weight="semibold" style={{ flex: 1 }}>
         {text}
       </Txt>
     </Row>

@@ -10,13 +10,18 @@ import {
   Counts,
   DB,
   InstanceStatus,
+  IssueGroup,
+  Reason,
+  Schedule,
   Settings,
+  ShortageRequest,
+  ShortageStatus,
   TaskInstance,
   TaskTemplate,
   TaskView,
   User,
 } from '../types';
-import { atMinutes, dateKey, hhmmToMin, minToHhmm, MIN } from '../../lib/time';
+import { atMinutes, businessDate, hhmmToMin, minToHhmm, MIN } from '../../lib/time';
 
 export const OPENING_LEAD_MIN = 90; // opening checklist starts 90 min before opening
 export const CLOSING_TAIL_MIN = 45; // closing checklist ends 45 min after closing
@@ -41,21 +46,43 @@ function minutesInBusinessDay(hhmm: string, open: number): number {
   return m < open - OPENING_LEAD_MIN ? m + 1440 : m;
 }
 
+/**
+ * Occurrences of a task on a day. Each earlier schedule still covers the time it
+ * was in force, so editing or pausing a task never invents or erases a missed one.
+ */
 export function templateInstances(template: TaskTemplate, branch: Branch, date: string): TaskInstance[] {
-  if (!template.active) return [];
+  const past = template.past ?? [];
+  const out = new Map<string, TaskInstance>();
+  let from = template.createdAt ?? 0;
+  const collect = (schedule: Schedule, until: number) => {
+    for (const i of scheduleInstances(template, schedule, branch, date)) {
+      if (i.dueAt >= from && i.dueAt < until && !out.has(i.key)) out.set(i.key, i);
+    }
+  };
+  for (const p of past) {
+    collect(p, p.until);
+    from = Math.max(from, p.until);
+  }
+  collect(template, Infinity);
+  return [...out.values()];
+}
+
+function scheduleInstances(template: TaskTemplate, schedule: Schedule, branch: Branch, date: string): TaskInstance[] {
+  if (!schedule.active) return [];
   const w = branchWindows(branch);
   const base = {
     templateId: template.id,
     branchId: template.branchId,
     sectionId: template.sectionId,
-    kind: template.kind,
+    kind: schedule.kind,
     isRecheck: false,
   };
-  if (template.kind === 'opening' || template.kind === 'closing') {
-    const t = minutesInBusinessDay(template.time ?? branch.openTime, w.open);
+  if (schedule.kind === 'opening' || schedule.kind === 'closing') {
+    const t = minutesInBusinessDay(schedule.time ?? branch.openTime, w.open);
     const dueAt = atMinutes(date, t);
-    const windowStart = template.kind === 'opening' ? w.openingStart : w.closingStart - 30;
-    const windowEnd = template.kind === 'opening' ? w.openingEnd : w.closingEnd;
+    // Never later than half an hour before the due time, whatever the opening hours say.
+    const windowStart = Math.min(schedule.kind === 'opening' ? w.openingStart : w.closingStart - 30, t - 30);
+    const windowEnd = schedule.kind === 'opening' ? w.openingEnd : w.closingEnd;
     return [
       {
         ...base,
@@ -66,9 +93,9 @@ export function templateInstances(template: TaskTemplate, branch: Branch, date: 
       },
     ];
   }
-  const interval = Math.max(5, template.intervalMin ?? 120);
-  const start = hhmmToMin(template.startTime ?? branch.openTime);
-  let end = hhmmToMin(template.endTime ?? branch.closeTime);
+  const interval = Math.max(5, schedule.intervalMin ?? 120);
+  const start = hhmmToMin(schedule.startTime ?? branch.openTime);
+  let end = hhmmToMin(schedule.endTime ?? branch.closeTime);
   if (end < start) end += 1440;
   const earlyMin = Math.min(15, Math.floor(interval / 3));
   const out: TaskInstance[] = [];
@@ -94,7 +121,7 @@ export function instancesForDay(db: DB, branchId: string, date: string): TaskIns
     list.push(...templateInstances(t, branch, date));
   }
   for (const x of db.extraInstances) {
-    if (x.branchId !== branchId || dateKey(x.dueAt) !== date) continue;
+    if (x.branchId !== branchId || businessDate(x.dueAt) !== date) continue;
     const t = db.templates.find((tt) => tt.id === x.templateId);
     list.push({
       key: x.key,
@@ -133,7 +160,8 @@ export function onShiftUserIds(db: DB, branchId: string, sectionId: string, at: 
         s.branchId === branchId &&
         s.sectionId === sectionId &&
         s.startAt <= at &&
-        (s.endAt === undefined || s.endAt > at),
+        // A shift nobody ended closes by itself when the working day is over.
+        (s.endAt === undefined ? businessDate(s.startAt) === businessDate(at) : s.endAt > at),
     )
     .map((s) => s.userId);
 }
@@ -192,6 +220,50 @@ export function percentages(c: Counts) {
   return { onTime, late, missed: Math.max(0, 100 - onTime - late), total };
 }
 
+/** Needs a question to the employee: missed, late, or a reading out of range. */
+export function isIssue(v: TaskView): boolean {
+  return v.status === 'missed' || v.status === 'overdue' || v.status === 'late' || !!v.completion?.outOfRange;
+}
+
+function issueRank(v: { status: InstanceStatus; outOfRange: boolean }) {
+  return v.status === 'missed' ? 0 : v.outOfRange ? 1 : v.status === 'overdue' ? 2 : 3;
+}
+
+/** Groups repeats, so a bathroom check missed three times reads as one line. */
+export function groupIssues(views: TaskView[], reasons: Reason[]): IssueGroup[] {
+  const byKey = new Map(reasons.map((r) => [r.instanceKey, r]));
+  const groups = new Map<string, IssueGroup>();
+  for (const v of views) {
+    if (!isIssue(v)) continue;
+    const outOfRange = !!v.completion?.outOfRange;
+    const id = [v.templateId, v.employeeId ?? '', v.status, outOfRange ? 'temp' : '', v.isRecheck ? 're' : ''].join('|');
+    const g = groups.get(id);
+    if (g) g.items.push(v);
+    else
+      groups.set(id, {
+        id,
+        branchId: v.branchId,
+        sectionId: v.sectionId,
+        employeeId: v.employeeId,
+        template: v.template,
+        status: v.status,
+        outOfRange,
+        items: [v],
+      });
+  }
+  const list = [...groups.values()];
+  // The reason counts only when it covers every repeat: a new miss needs a new answer.
+  for (const g of list) if (g.items.every((i) => byKey.has(i.key))) g.reason = byKey.get(g.items[g.items.length - 1].key);
+  return list.sort((a, b) => issueRank(a) - issueRank(b) || b.items.length - a.items.length || a.items[0].dueAt - b.items[0].dueAt);
+}
+
+/** Who may make (or take back) the shortage step that leads to `to`. Used by the screens and the data layer. */
+export function canDoShortageStep(user: User, req: ShortageRequest, to: ShortageStatus): boolean {
+  if (user.role === 'warehouse' || user.role === 'owner') return true;
+  if (to !== 'received' || user.branchId !== req.branchId) return false;
+  return user.role === 'manager' || (user.role === 'employee' && user.sectionId === req.sectionId);
+}
+
 // ---------------- Alarms ----------------
 
 export function managerDelayMin(template: TaskTemplate, settings: Settings): number {
@@ -216,7 +288,7 @@ export function pendingAlarms(db: DB, now: number, idFor: (key: string) => strin
   const index = completionIndex(db);
   const s = db.settings;
   const out: Alarm[] = [];
-  const date = dateKey(now);
+  const date = businessDate(now);
   for (const branch of db.branches) {
     const managers = managersOf(db, branch.id).map((m) => m.id);
     for (const v of viewsForDay(db, branch.id, date, now, index)) {
@@ -235,7 +307,11 @@ export function pendingAlarms(db: DB, now: number, idFor: (key: string) => strin
         const staff = onShiftUserIds(db, branch.id, v.sectionId, e.at);
         let kind = e.kind;
         let targets: string[];
-        if (kind === 'manager_late') targets = managers;
+        if (kind === 'manager_late') {
+          // Already told that nobody is on shift: one alarm is enough.
+          if (staff.length === 0 && existing.has(`${v.key}:no_one_on_shift`)) continue;
+          targets = managers;
+        }
         else if (staff.length > 0) targets = staff;
         else {
           // Nobody on shift in this section: tell the manager (once per task).
@@ -273,7 +349,7 @@ export function nextAlarmTime(db: DB, now: number, userId: string): number | und
   if (!user) return undefined;
   const index = completionIndex(db);
   const s = db.settings;
-  const date = dateKey(now);
+  const date = businessDate(now);
   let best: number | undefined;
   const branches = db.branches.filter((b) => !user.branchId || b.id === user.branchId);
   for (const branch of branches) {

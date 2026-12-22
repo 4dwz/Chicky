@@ -94,7 +94,7 @@ export function createSeedDB(realNow: number): DB {
     shortages: [],
     settings: { ...defaultSettings },
     audit: [],
-    demo: { offsetMs: startedAt - realNow, startedAt, today },
+    demo: { offsetMs: startedAt - realNow, startedAt, today, detailFrom: addDays(today, -1) },
   };
 
   // Everyone on the morning shift started between 09:25 and 09:40.
@@ -112,11 +112,11 @@ export function createSeedDB(realNow: number): DB {
   }
 
   const deviceOf = (deviceId?: string) => db.devices.find((d) => d.id === deviceId);
-  const inRangeTemp = (deviceId?: string) => {
+  const inRangeTemp = (deviceId?: string, random = rnd) => {
     const d = deviceOf(deviceId);
     if (!d) return undefined;
     const span = d.max - d.min;
-    return Math.round((d.min + span * (0.25 + rnd.next() * 0.5)) * 2) / 2;
+    return Math.round((d.min + span * (0.25 + random.next() * 0.5)) * 2) / 2;
   };
   const complete = (v: TaskView, doneAt: number, userId: string, extra: Partial<Completion> = {}) => {
     db.completions.push({
@@ -220,20 +220,34 @@ export function createSeedDB(realNow: number): DB {
     db.alarms.push({ ...a, seenBy: [...a.targetUserIds] });
   }
 
-  // ---------- Yesterday's opening and closing photos ----------
+  // ---------- Yesterday, in full, so the report can be read the morning after ----------
   const yesterday = addDays(today, -1);
+  const rndY = makeRandom(20261215); // its own sequence, so the rest of the sample data stays the same
+  for (const u of db.users) {
+    if (u.role !== 'employee' || !u.branchId || !u.sectionId) continue;
+    db.shifts.push({
+      id: id('shift'),
+      companyId: COMPANY_ID,
+      userId: u.id,
+      branchId: u.branchId,
+      sectionId: u.sectionId,
+      startAt: atMinutes(yesterday, 9 * 60 + 20 + rndY.int(0, 12)),
+      endAt: atMinutes(yesterday, 24 * 60 + rndY.int(0, 10)),
+    });
+  }
   const endOfYesterday = atMinutes(yesterday, 24 * 60 + 60);
   for (const branch of db.branches) {
     const profile = PROFILE[branch.id];
     for (const inst of instancesForDay(db, branch.id, yesterday)) {
-      if (inst.kind === 'recurring') continue;
       const template = db.templates.find((t) => t.id === inst.templateId)!;
+      const recurring = inst.kind === 'recurring';
       const employee = db.users.find((u) => u.branchId === branch.id && u.sectionId === inst.sectionId && u.role === 'employee');
       if (!employee) continue;
-      const r = rnd.next();
+      const g = recurring ? rndY : rnd;
+      const r = g.next();
       let doneAt: number | undefined;
-      if (r < profile.onTime) doneAt = inst.dueAt + rnd.int(-6, 4) * MIN;
-      else if (r < profile.onTime + profile.late) doneAt = inst.dueAt + rnd.int(6, 14) * MIN;
+      if (r < profile.onTime) doneAt = inst.dueAt + g.int(recurring ? -3 : -6, 4) * MIN;
+      else if (r < profile.onTime + profile.late) doneAt = inst.dueAt + g.int(6, 14) * MIN;
       if (doneAt === undefined || doneAt > endOfYesterday) continue;
       db.completions.push({
         id: id('done'),
@@ -246,7 +260,7 @@ export function createSeedDB(realNow: number): DB {
         dueAt: inst.dueAt,
         doneAt,
         photo: template.requirePhoto ? { kind: 'sample', key: template.exampleImage ?? 'clean' } : undefined,
-        temperature: template.deviceId ? inRangeTemp(template.deviceId) : undefined,
+        temperature: template.deviceId ? inRangeTemp(template.deviceId, g) : undefined,
       });
     }
   }

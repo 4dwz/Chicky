@@ -57,14 +57,18 @@ The demo always starts at 10:45 AM Amman time, whatever the real time is, so the
 
 A 5-minute script in Jordanian Arabic is in [`docs/demo-script-ar.md`](docs/demo-script-ar.md).
 
+What was found and changed in the December 2026 audit is in [`docs/audit-2026-12.md`](docs/audit-2026-12.md).
+
 ## Why it is built this way
 
 The reasons behind the main decisions (data on the phone, rules, right-to-left, design, alarms, what is demo-only) are in [`docs/WHY.md`](docs/WHY.md).
 
 ## What was tested
 
-- 24 unit tests for the rules (status, alarms, roles, report, shortages, reset): `npm test`
-- A browser walkthrough of all 8 demo steps, the role limits, out-of-range temperature and reset: 32 of 32 checks pass. It runs on the web build with a fake camera: `node e2e/demo-walkthrough.cjs <screenshot-folder>` while `npx expo start --web` runs.
+- 43 unit tests for the rules and the storage (status, alarms, roles, report, shortages, reset, and one per bug fixed in the December 2026 audit): `npm test`
+- Two browser runs on the web build at phone size with a fake camera, each in Arabic and in English. Start `npx expo start --web --port 8081` first.
+  - `node e2e/demo-walkthrough.cjs ar` (or `en`): all 8 demo steps, role limits, out-of-range temperature, reset. 36 checks.
+  - `node e2e/edge-cases.cjs ar` (or `en`): double taps, no internet, full phone storage, unsaved work, wrong links, every page opened by every role, work after midnight. 40 checks.
 - Typecheck (`npm run typecheck`) and lint (`npx expo lint`) pass.
 - Android and iOS bundles build (`npx expo export -p android -p ios`).
 
@@ -72,6 +76,9 @@ The reasons behind the main decisions (data on the phone, rules, right-to-left, 
 
 ## Known limits of this demo
 
+- **Sign-in is for show.** Every password is `1234`, the first screen signs you in as anyone, and holding the demo badge switches to any role. Pages and data are blocked by role inside the app, but real protection needs real accounts and a server. Do not give this version to staff.
+- **Old photos are hidden, not erased,** when the retention period ends.
+- **The web version needs internet to open.** Once open it keeps working offline; refreshing the page offline does not.
 - **Alarms ring only while the app is open.** In the real version, alarms come from the server as push notifications, so they ring even when the app is closed. That needs a server and a separate app build, not Expo Go.
 - **iPhone:** while the app is open, the alarm plays even with the silent switch on. When the app is closed, iPhone notifications follow silent mode and Focus. Breaking through silent mode needs Apple's "Critical Alerts" permission, which Apple grants only on request.
 - **Android:** "Do not disturb" blocks alarm sounds unless the app is allowed through. Some cheap phones (Xiaomi, Oppo, Realme and others) delay notifications to save battery unless battery saving is turned off for the app.

@@ -3,6 +3,7 @@
 // Employee names are made up.
 
 import {
+  Account,
   Branch,
   Brand,
   Company,
@@ -121,7 +122,7 @@ const staff: StaffRow[] = [
   ['mustafa', 'مصطفى رشيد', 'Mustafa Rashid', 'employee', 'khalda-sedeen', 'sec_dining'],
 ];
 
-export const users: User[] = staff.map(([username, ar, en, role, branchId, sectionId]) => ({
+export const users: Account[] = staff.map(([username, ar, en, role, branchId, sectionId]) => ({
   id: `u_${username}`,
   companyId: COMPANY_ID,
   username,
@@ -133,15 +134,15 @@ export const users: User[] = staff.map(([username, ar, en, role, branchId, secti
 }));
 
 const FIX_FRYER = l(
-  'اخفض الحرارة من منظّم القلاية، انتظر 10 دقائق ثم قِس مرة ثانية. إذا ما زبطت، وقّف القلاية وبلّغ المدير.',
+  'وطّي الحرارة من منظّم القلاية، استنى 10 دقايق وقيس مرة ثانية. إذا ما زبطت، وقّف القلاية وبلّغ المدير.',
   'Lower the thermostat, wait 10 minutes and measure again. If it is still wrong, stop using the fryer and tell the manager.',
 );
 const FIX_FRIDGE = l(
-  'تأكد إن الباب مسكّر منيح وإن الجلدة سليمة، انقل الأكل الحساس لثلاجة ثانية، وقِس مرة ثانية بعد 15 دقيقة.',
+  'تأكد إن الباب مسكّر منيح وإن الجلدة سليمة، انقل الأكل الحساس لثلاجة ثانية، وقيس مرة ثانية بعد ربع ساعة.',
   'Make sure the door is fully closed and the seal is fine, move sensitive food to another fridge, and measure again in 15 minutes.',
 );
 const FIX_DOUGH = l(
-  'إذا العجين سخن: حطه بالثلاجة 20 دقيقة. إذا بارد: اتركه على حرارة الغرفة 20 دقيقة. بعدها قِس مرة ثانية.',
+  'إذا العجين سخن: حطه بالثلاجة 20 دقيقة. إذا بارد: اتركه على حرارة الغرفة 20 دقيقة. وبعدها قيس مرة ثانية.',
   'If the dough is too warm, put it in the fridge for 20 minutes. If too cold, leave it at room temperature for 20 minutes. Then measure again.',
 );
 
@@ -202,93 +203,93 @@ export function templatesFor(branch: Branch, now: number): TaskTemplate[] {
 
   // ---------- Opening ----------
   add('elec_on', 'sec_cashier', {
-    kind: 'opening', time: '09:40', name: l('تشغيل الكهرباء والإنارة + صورة', 'Electricity and lights on + photo'),
+    kind: 'opening', time: '09:40', name: l('تشغيل الكهرباء والإنارة', 'Electricity and lights on'),
     exampleImage: 'electric', compareKey: 'elec_on',
   });
   add('fryers_on', 'sec_chicken', {
-    kind: 'opening', time: '09:45', name: l('تشغيل القلايات + صورة', 'Turn on the fryers + photo'),
+    kind: 'opening', time: '09:45', name: l('تشغيل القلايات', 'Turn on the fryers'),
     instruction: l('شغّل كل القلايات وتأكد إن الزيت نظيف.', 'Turn on all fryers and check that the oil is clean.'),
     exampleImage: 'fryer', compareKey: 'fryers_on',
   });
   for (const sid of branch.sectionIds) {
     const k = keyOf(sid);
     add(`clean_${k}`, sid, {
-      kind: 'opening', time: '10:00', name: l(`تنظيف قسم ${SECTION_NAME[k].ar} + صورة`, `Clean the ${SECTION_NAME[k].en} section + photo`),
+      kind: 'opening', time: '10:00', name: l(`تنظيف قسم ${SECTION_NAME[k].ar}`, `Clean the ${SECTION_NAME[k].en} section`),
       exampleImage: 'clean', compareKey: `clean_${k}`,
     });
   }
   for (const sid of branch.sectionIds) {
     const k = keyOf(sid);
     add(`appearance_${k}`, sid, {
-      kind: 'opening', time: '10:15', name: l('صورة الموظف: اللبس، الذقن، الترتيب', 'Employee photo: uniform, beard, tidy'),
-      instruction: l('صورة سيلفي كاملة: الزي نظيف، الذقن مرتبة، غطاء الشعر.', 'Full selfie: clean uniform, tidy beard, hair cover.'),
+      kind: 'opening', time: '10:15', name: l('صورتك: اللبس والذقن والترتيب', 'Your photo: uniform, beard, tidy'),
+      instruction: l('صورة سيلفي كاملة: اللبس نظيف، الذقن مرتبة، والشعر مغطى.', 'Full selfie: clean uniform, tidy beard, hair cover.'),
       exampleImage: 'uniform', restrictedPhoto: true,
     });
   }
   add('sandwich_table', 'sec_burger', {
-    kind: 'opening', time: '10:15', name: l('تجهيز طاولة السندويشات + صورة', 'Sandwich table ready + photo'),
+    kind: 'opening', time: '10:15', name: l('تجهيز طاولة السندويشات', 'Sandwich table ready'),
     exampleImage: 'sandwich', compareKey: 'sandwich_table',
   });
   add('pizza_table', 'sec_pizza', {
-    kind: 'opening', time: '10:15', name: l('تجهيز طاولة البيتزا + صورة', 'Pizza table ready + photo'),
+    kind: 'opening', time: '10:15', name: l('تجهيز طاولة البيتزا', 'Pizza table ready'),
     instruction: l('كل المواد معبّاة ومغطاة، والطاولة نظيفة.', 'All toppings filled and covered, table clean.'),
     exampleImage: 'pizza_table', compareKey: 'pizza_table',
   });
   add('fryer_temp_open', 'sec_chicken', {
-    kind: 'opening', time: '10:20', name: l('حرارة القلاية + صورة', 'Fryer temperature + photo'),
+    kind: 'opening', time: '10:20', name: l('حرارة القلاية', 'Fryer temperature'),
     deviceId: dev('fryer_chicken'), exampleImage: 'thermo', compareKey: 'fryer_temp_open',
   });
   add('make_dough', 'sec_pizza', {
-    kind: 'opening', time: '10:30', name: l('تحضير العجين + صورة', 'Make the dough + photo'),
+    kind: 'opening', time: '10:30', name: l('تحضير العجين', 'Make the dough'),
     exampleImage: 'dough', compareKey: 'make_dough',
   });
   add('dough_temp', 'sec_pizza', {
-    kind: 'opening', time: '10:45', name: l('حرارة العجين + صورة', 'Dough temperature + photo'),
-    instruction: l('حط الميزان بنص العجين واستنى 10 ثواني.', 'Put the thermometer in the middle of the dough and wait 10 seconds.'),
+    kind: 'opening', time: '10:45', name: l('حرارة العجين', 'Dough temperature'),
+    instruction: l('حط ميزان الحرارة بنص العجين واستنى 10 ثواني.', 'Put the thermometer in the middle of the dough and wait 10 seconds.'),
     deviceId: dev('dough'), exampleImage: 'thermo', compareKey: 'dough_temp',
   });
 
   // ---------- During the day ----------
   add('fridge_temp_chicken', 'sec_chicken', {
     kind: 'recurring', intervalMin: 120, startTime: '10:00', endTime: '22:00',
-    name: l('حرارة ثلاجة الدجاج + صورة', 'Chicken fridge temperature + photo'), deviceId: dev('fridge_chicken'), exampleImage: 'fridge',
+    name: l('حرارة ثلاجة الدجاج', 'Chicken fridge temperature'), deviceId: dev('fridge_chicken'), exampleImage: 'fridge',
   });
   add('fryer_temp', 'sec_chicken', {
     kind: 'recurring', intervalMin: 120, startTime: '12:00', endTime: '22:00',
-    name: l('حرارة قلاية الدجاج + صورة', 'Chicken fryer temperature + photo'), deviceId: dev('fryer_chicken'), exampleImage: 'thermo',
+    name: l('حرارة قلاية الدجاج', 'Chicken fryer temperature'), deviceId: dev('fryer_chicken'), exampleImage: 'thermo',
   });
   add('fridge_temp_burger', 'sec_burger', {
     kind: 'recurring', intervalMin: 120, startTime: '10:00', endTime: '22:00',
-    name: l('حرارة ثلاجة البرجر + صورة', 'Burger fridge temperature + photo'), deviceId: dev('fridge_burger'), exampleImage: 'fridge',
+    name: l('حرارة ثلاجة البرجر', 'Burger fridge temperature'), deviceId: dev('fridge_burger'), exampleImage: 'fridge',
   });
   add('fries_fryer_temp', 'sec_burger', {
     kind: 'recurring', intervalMin: 120, startTime: '12:00', endTime: '22:00',
-    name: l('حرارة قلاية البطاطا + صورة', 'Fries fryer temperature + photo'), deviceId: dev('fryer_burger'), exampleImage: 'thermo',
+    name: l('حرارة قلاية البطاطا', 'Fries fryer temperature'), deviceId: dev('fryer_burger'), exampleImage: 'thermo',
   });
   add('fridge_temp_pizza', 'sec_pizza', {
     kind: 'recurring', intervalMin: 120, startTime: '10:00', endTime: '22:00',
-    name: l('حرارة ثلاجة مخزن البيتزا + صورة', 'Pizza storage fridge temperature + photo'), deviceId: dev('fridge_pizza'), exampleImage: 'fridge',
+    name: l('حرارة ثلاجة مخزن البيتزا', 'Pizza storage fridge temperature'), deviceId: dev('fridge_pizza'), exampleImage: 'fridge',
   });
   add('bathroom', 'sec_dining', {
     kind: 'recurring', intervalMin: 15, startTime: '10:00', endTime: '23:00',
-    name: l('تنظيف الحمام + صورة', 'Clean the bathroom + photo'),
+    name: l('تنظيف الحمام', 'Clean the bathroom'),
     instruction: l('نظّف المرحاض والمغسلة والمراية والأرض، وعبّي الصابون والمحارم.', 'Clean the toilet, sink, mirror and floor. Refill soap and paper.'),
     qrCode: `WC-${branch.id}`, privacyNotice: true, exampleImage: 'bathroom', compareKey: 'bathroom',
   });
 
   // ---------- Closing ----------
-  add('fryers_off', 'sec_chicken', { kind: 'closing', time: '23:10', name: l('إطفاء القلايات وتنظيفها + صورة', 'Fryers off and cleaned + photo'), exampleImage: 'fryer' });
-  add('dough_store', 'sec_pizza', { kind: 'closing', time: '23:10', name: l('تخزين العجين بالثلاجة + صورة', 'Store the dough in the fridge + photo'), exampleImage: 'dough' });
-  add('sandwich_close', 'sec_burger', { kind: 'closing', time: '23:10', name: l('تغطية وتخزين مواد السندويشات + صورة', 'Cover and store sandwich items + photo'), exampleImage: 'sandwich' });
+  add('fryers_off', 'sec_chicken', { kind: 'closing', time: '23:10', name: l('إطفاء القلايات وتنظيفها', 'Fryers off and cleaned'), exampleImage: 'fryer' });
+  add('dough_store', 'sec_pizza', { kind: 'closing', time: '23:10', name: l('تخزين العجين بالثلاجة', 'Store the dough in the fridge'), exampleImage: 'dough' });
+  add('sandwich_close', 'sec_burger', { kind: 'closing', time: '23:10', name: l('تغطية وتخزين مواد السندويشات', 'Cover and store sandwich items'), exampleImage: 'sandwich' });
   for (const sid of branch.sectionIds) {
     const k = keyOf(sid);
     add(`clean_close_${k}`, sid, {
-      kind: 'closing', time: '23:15', name: l(`تنظيف قسم ${SECTION_NAME[k].ar} عند الإغلاق + صورة`, `Clean the ${SECTION_NAME[k].en} section at closing + photo`),
+      kind: 'closing', time: '23:15', name: l(`تنظيف قسم ${SECTION_NAME[k].ar} عند الإغلاق`, `Clean the ${SECTION_NAME[k].en} section at closing`),
       exampleImage: 'clean',
     });
   }
-  add('trash_out', 'sec_dining', { kind: 'closing', time: '23:20', name: l('إخراج النفايات + صورة', 'Take out the trash + photo'), exampleImage: 'clean' });
-  add('elec_off', 'sec_cashier', { kind: 'closing', time: '23:40', name: l('إطفاء الكهرباء وقفل المحل + صورة', 'Electricity off and lock up + photo'), exampleImage: 'electric' });
+  add('trash_out', 'sec_dining', { kind: 'closing', time: '23:20', name: l('إخراج النفايات', 'Take out the trash'), exampleImage: 'clean' });
+  add('elec_off', 'sec_cashier', { kind: 'closing', time: '23:40', name: l('إطفاء الكهرباء وقفل المحل', 'Electricity off and lock up'), exampleImage: 'electric' });
   return out;
 }
 

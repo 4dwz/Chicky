@@ -14,6 +14,7 @@ import {
   Counts,
   Device,
   EmployeeReportRow,
+  IssueGroup,
   L10n,
   Reason,
   ReasonCode,
@@ -22,6 +23,7 @@ import {
   Shift,
   ShortageItem,
   ShortageRequest,
+  ShortageStatus,
   TaskTemplate,
   TaskView,
   User,
@@ -37,6 +39,8 @@ export interface Catalog {
   users: User[];
   settings: Settings;
   today: string;
+  /** Oldest day the detailed report can show. */
+  reportFrom: string;
 }
 
 export interface CompleteInput {
@@ -88,10 +92,16 @@ export interface TemplateInput {
 export interface DemoInfo {
   now: number;
   startedAt: number;
+  /** The demo data was made on an earlier day, so its times no longer line up. */
+  stale: boolean;
 }
 
 export interface Repository {
   init(): Promise<void>;
+  /** True while the last write to storage failed (for example, storage full). */
+  saveFailed(): boolean;
+  /** Writes anything still waiting. Called when the app goes to the background. */
+  flush(): Promise<void>;
   subscribe(listener: () => void): () => void;
   /** Current time. In the demo this is the demo clock, which can be skipped forward. */
   now(): number;
@@ -122,9 +132,11 @@ export interface Repository {
   getBranchDay(userId: string, branchId: string): Promise<TaskView[]>;
   /** Who is on shift now, by section id. */
   getOnShift(userId: string, branchId: string): Promise<Record<string, string[]>>;
-  getDailyReport(userId: string, branchId: string): Promise<EmployeeReportRow[]>;
-  getReasons(userId: string, branchId: string): Promise<Reason[]>;
-  setReason(userId: string, input: { instanceKey: string; employeeId: string; code: ReasonCode; note?: string }): Promise<void>;
+  getDailyReport(userId: string, branchId: string, date?: string): Promise<EmployeeReportRow[]>;
+  getReasons(userId: string, branchId: string, date?: string): Promise<Reason[]>;
+  /** Everything missed, late or out of range, for every branch this person may see. */
+  getIssues(userId: string, date?: string): Promise<IssueGroup[]>;
+  setReason(userId: string, input: { instanceKeys: string[]; employeeId?: string; code: ReasonCode; note?: string }): Promise<void>;
   getBranchSummaries(userId: string, range: 'today' | '30d'): Promise<BranchSummary[]>;
   getCalendar(userId: string, branchId: string): Promise<DayCell[]>;
   getPhotos(userId: string, branchId: string, date?: string): Promise<PhotoItem[]>;
@@ -145,7 +157,7 @@ export interface Repository {
   listShortages(userId: string): Promise<ShortageRequest[]>;
   createShortage(userId: string, input: { itemId: string; qty: number; urgent: boolean }): Promise<ShortageRequest>;
   /** Next step. When moving to 'sent', sentQty is what actually left the warehouse (defaults to the requested qty). */
-  advanceShortage(userId: string, id: string, opts?: { sentQty?: number }): Promise<void>;
+  advanceShortage(userId: string, id: string, opts?: { sentQty?: number; from?: ShortageStatus }): Promise<void>;
   /** Back one step, after a mistaken press. Kept in the history. */
   undoShortage(userId: string, id: string): Promise<void>;
   /** Warehouse corrects the sent quantity before the branch confirms receipt. */

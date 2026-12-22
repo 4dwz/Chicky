@@ -8,15 +8,19 @@ import {
   AuditEntry,
   Completion,
   DB,
+  Counts,
   EmployeeReportRow,
   ExtraInstance,
+  IssueGroup,
   L10n,
   ShortageRequest,
   ShortageStatus,
   Reason,
+  Schedule,
   TaskTemplate,
   TaskView,
   User,
+  Account,
 } from '../types';
 import {
   AccessError,
@@ -29,16 +33,20 @@ import {
   TemplateInput,
 } from '../repository';
 import {
+  canDoShortageStep,
   completionIndex,
   countViews,
+  groupIssues,
+  isIssue,
   managersOf,
   nextAlarmTime,
+  onShiftUserIds,
   pendingAlarms,
   percentages,
   viewsForDay,
 } from '../rules/engine';
 import { createSeedDB, SCHEMA_VERSION } from '../seed';
-import { dateKey, DAY, MIN } from '../../lib/time';
+import { addDays, businessDate, dateKey, DAY, MIN } from '../../lib/time';
 import { newId } from '../../lib/random';
 
 export interface KeyValueStore {
@@ -63,6 +71,9 @@ export class LocalRepository implements Repository {
   private listeners = new Set<() => void>();
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private ready = false;
+  private writeFailed = false;
+  /** Tasks being saved right now, so a double tap cannot save one twice. */
+  private saving = new Set<string>();
 
   constructor(
     private store: KeyValueStore,
@@ -104,14 +115,28 @@ export class LocalRepository implements Repository {
   private changed() {
     for (const l of this.listeners) l();
     if (this.saveTimer) clearTimeout(this.saveTimer);
-    this.saveTimer = setTimeout(() => {
-      this.saveTimer = null;
-      void this.flush();
-    }, 300);
+    this.saveTimer = setTimeout(() => void this.flush(), 300);
   }
 
-  private async flush() {
-    await this.store.setItem(DB_KEY, JSON.stringify(this.db));
+  saveFailed() {
+    return this.writeFailed;
+  }
+
+  /** Writes everything now. Never throws: a failure shows a warning in the app and the next change retries. */
+  async flush() {
+    if (this.saveTimer) clearTimeout(this.saveTimer);
+    this.saveTimer = null;
+    if (!this.ready) return;
+    let failed = false;
+    try {
+      await this.store.setItem(DB_KEY, JSON.stringify(this.db));
+    } catch {
+      failed = true;
+    }
+    if (failed !== this.writeFailed) {
+      this.writeFailed = failed;
+      for (const l of this.listeners) l();
+    }
   }
 
   /** Test helper: direct read-only access to the stored data. */
@@ -121,7 +146,21 @@ export class LocalRepository implements Repository {
 
   // ---------------- access rules ----------------
 
-  private user(userId: string): User {
+  private today() {
+    return businessDate(this.now());
+  }
+
+  /** Oldest day with full task detail. Data saved by older versions only has the day it was made. */
+  private detailFrom() {
+    return this.db.demo.detailFrom ?? this.db.demo.today;
+  }
+
+  /** Screens never receive passwords. */
+  private pub({ password: _password, ...u }: Account): User {
+    return u;
+  }
+
+  private user(userId: string): Account {
     const u = this.db.users.find((x) => x.id === userId);
     if (!u) throw new AccessError('unknown_user');
     return u;
@@ -162,7 +201,7 @@ export class LocalRepository implements Repository {
     this.sessionUserId = u.id;
     await this.store.setItem(SESSION_KEY, u.id);
     this.changed();
-    return u;
+    return this.pub(u);
   }
 
   async logout() {
@@ -172,7 +211,8 @@ export class LocalRepository implements Repository {
   }
 
   async currentUser() {
-    return this.db.users.find((u) => u.id === this.sessionUserId) ?? null;
+    const u = this.db.users.find((x) => x.id === this.sessionUserId);
+    return u ? this.pub(u) : null;
   }
 
   // ---------------- catalog ----------------
@@ -191,9 +231,10 @@ export class LocalRepository implements Repository {
       sections: this.db.sections,
       branches,
       devices: this.db.devices.filter((d) => branchIds.has(d.branchId) && (u.role !== 'employee' || d.sectionId === u.sectionId)),
-      users,
+      users: users.map((x) => this.pub(x)),
       settings: this.db.settings,
-      today: dateKey(this.now()),
+      today: this.today(),
+      reportFrom: this.detailFrom(),
     };
   }
 
@@ -202,18 +243,22 @@ export class LocalRepository implements Repository {
   async getMyTasks(userId: string): Promise<TaskView[]> {
     const u = this.user(userId);
     if (u.role !== 'employee' || !u.branchId || !u.sectionId) return [];
-    return viewsForDay(this.db, u.branchId, dateKey(this.now()), this.now()).filter((v) => v.sectionId === u.sectionId);
+    return viewsForDay(this.db, u.branchId, this.today(), this.now()).filter((v) => v.sectionId === u.sectionId);
   }
 
   async getTask(userId: string, instanceKey: string) {
     const u = this.user(userId);
     const branchId = this.branchOfKey(instanceKey);
     if (!branchId) return null;
-    const views = viewsForDay(this.db, branchId, dateKey(this.now()), this.now());
+    const views = viewsForDay(this.db, branchId, this.dayOfKey(instanceKey), this.now());
     const v = views.find((x) => x.key === instanceKey);
     if (!v) return null;
     if (!this.canSeeTask(u, v.branchId, v.sectionId)) throw new AccessError();
     return v;
+  }
+
+  private dayOfKey(instanceKey: string) {
+    return instanceKey.split('@')[1]?.split('#')[0] ?? this.today();
   }
 
   private branchOfKey(instanceKey: string) {
@@ -222,6 +267,18 @@ export class LocalRepository implements Repository {
   }
 
   async completeTask(userId: string, input: CompleteInput): Promise<CompleteResult> {
+    if (this.saving.has(input.instanceKey)) throw new Error('already_saving');
+    this.saving.add(input.instanceKey);
+    try {
+      const result = await this.saveCompletion(userId, input);
+      await this.flush(); // proof of work is written before the employee sees "done"
+      return result;
+    } finally {
+      this.saving.delete(input.instanceKey);
+    }
+  }
+
+  private async saveCompletion(userId: string, input: CompleteInput): Promise<CompleteResult> {
     const u = this.user(userId);
     const v = await this.getTask(userId, input.instanceKey);
     if (!v) throw new Error('task_not_found');
@@ -233,7 +290,7 @@ export class LocalRepository implements Repository {
     if (t.requirePhoto && !input.photoUri) throw new Error('photo_required');
     if (t.qrCode && !input.qrScanned) throw new Error('qr_required');
     const device = t.deviceId ? this.db.devices.find((d) => d.id === t.deviceId) : undefined;
-    if (device && (input.temperature === undefined || Number.isNaN(input.temperature))) throw new Error('temperature_required');
+    if (device && (!Number.isFinite(input.temperature))) throw new Error('temperature_required');
 
     const now = this.now();
     const photoUri = input.photoUri ? await this.photos.save(input.photoUri) : undefined;
@@ -298,7 +355,7 @@ export class LocalRepository implements Repository {
   }
 
   async getActiveShift(userId: string) {
-    return this.db.shifts.find((s) => s.userId === userId && s.endAt === undefined && s.startAt <= this.now()) ?? null;
+    return this.db.shifts.find((s) => s.userId === userId && s.endAt === undefined && businessDate(s.startAt) === this.today() && s.startAt <= this.now()) ?? null;
   }
 
   async startShift(userId: string) {
@@ -360,58 +417,97 @@ export class LocalRepository implements Repository {
   async getBranchDay(userId: string, branchId: string) {
     const u = this.user(userId);
     this.requireBranchView(u, branchId);
-    return viewsForDay(this.db, branchId, dateKey(this.now()), this.now());
+    return viewsForDay(this.db, branchId, this.today(), this.now());
   }
 
   async getOnShift(userId: string, branchId: string) {
     const u = this.user(userId);
     this.requireBranchView(u, branchId);
     const out: Record<string, string[]> = {};
-    for (const s of this.db.shifts) {
-      if (s.branchId !== branchId || s.startAt > this.now() || (s.endAt !== undefined && s.endAt <= this.now())) continue;
-      (out[s.sectionId] ??= []).push(s.userId);
+    for (const s of this.db.sections) {
+      const ids = onShiftUserIds(this.db, branchId, s.id, this.now());
+      if (ids.length) out[s.id] = ids;
     }
     return out;
   }
 
-  async getDailyReport(userId: string, branchId: string): Promise<EmployeeReportRow[]> {
+  /** The day a report may show: today, or back to the first day with task detail. */
+  private reportDay(date?: string) {
+    const today = this.today();
+    if (!date || date > today) return today;
+    return date < this.detailFrom() ? this.detailFrom() : date;
+  }
+
+  async getDailyReport(userId: string, branchId: string, date?: string): Promise<EmployeeReportRow[]> {
     const u = this.user(userId);
     this.requireBranchView(u, branchId);
-    const views = viewsForDay(this.db, branchId, dateKey(this.now()), this.now());
+    const views = viewsForDay(this.db, branchId, this.reportDay(date), this.now());
     const employees = this.db.users.filter((x) => x.role === 'employee' && x.branchId === branchId);
-    const rows: EmployeeReportRow[] = employees.map((employee) => {
-      const mine = views.filter((v) => v.employeeId === employee.id);
-      return {
-        employee,
-        counts: countViews(mine),
-        items: mine.filter((v) => v.status === 'late' || v.status === 'overdue' || v.status === 'missed'),
-      };
+    const rowFor = (mine: TaskView[], employee?: User): EmployeeReportRow => ({
+      employee,
+      counts: countViews(mine),
+      items: mine.filter(isIssue),
     });
+    const rows = employees.map((e) => rowFor(views.filter((v) => v.employeeId === e.id), this.pub(e)));
+    // Due while nobody was on shift: no person to blame, but the report must still show it.
+    const nobody = rowFor(views.filter((v) => !v.employeeId));
+    if (nobody.items.length) rows.push(nobody);
     return rows.sort((a, b) => b.counts.missed - a.counts.missed || b.counts.late - a.counts.late);
   }
 
-  async getReasons(userId: string, branchId: string) {
+  async getIssues(userId: string, date?: string): Promise<IssueGroup[]> {
     const u = this.user(userId);
-    this.requireBranchView(u, branchId);
-    const today = dateKey(this.now());
-    return this.db.reasons.filter((r) => this.branchOfKey(r.instanceKey) === branchId && r.instanceKey.includes(`@${today}`));
+    if (u.role !== 'owner' && u.role !== 'manager') throw new AccessError();
+    const day = this.reportDay(date);
+    const index = completionIndex(this.db);
+    return this.db.branches
+      .filter((b) => this.canSeeBranch(u, b.id))
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+      .flatMap((b) => groupIssues(viewsForDay(this.db, b.id, day, this.now(), index), this.db.reasons));
   }
 
-  async setReason(userId: string, input: { instanceKey: string; employeeId: string; code: Reason['code']; note?: string }) {
+  async getReasons(userId: string, branchId: string, date?: string) {
     const u = this.user(userId);
-    const branchId = this.branchOfKey(input.instanceKey);
-    if (!branchId) throw new Error('task_not_found');
-    if (u.role !== 'manager' && u.role !== 'owner') throw new AccessError();
     this.requireBranchView(u, branchId);
-    this.db.reasons = this.db.reasons.filter((r) => r.instanceKey !== input.instanceKey);
-    this.db.reasons.push({ id: newId('reason'), companyId: u.companyId, managerId: u.id, at: this.now(), ...input });
+    const day = this.reportDay(date);
+    return this.db.reasons.filter((r) => this.branchOfKey(r.instanceKey) === branchId && this.dayOfKey(r.instanceKey) === day);
+  }
+
+  async setReason(userId: string, input: { instanceKeys: string[]; employeeId?: string; code: Reason['code']; note?: string }) {
+    const u = this.user(userId);
+    if (u.role !== 'manager' && u.role !== 'owner') throw new AccessError();
+    for (const key of input.instanceKeys) {
+      const branchId = this.branchOfKey(key);
+      if (!branchId) throw new Error('task_not_found');
+      this.requireBranchView(u, branchId);
+    }
+    const { instanceKeys, ...rest } = input;
+    const keys = new Set(instanceKeys);
+    this.db.reasons = this.db.reasons.filter((r) => !keys.has(r.instanceKey));
+    for (const instanceKey of keys) {
+      this.db.reasons.push({ id: newId('reason'), companyId: u.companyId, managerId: u.id, at: this.now(), instanceKey, ...rest });
+    }
     this.changed();
+  }
+
+  /** Totals per day before today: stored totals for old days, counted from the tasks for recent ones. */
+  private earlierDays(branchId: string, from: string, index = completionIndex(this.db)): Map<string, Counts> {
+    const today = this.today();
+    const detail = this.detailFrom();
+    const out = new Map<string, Counts>();
+    for (const s of this.db.dayStats) {
+      if (s.branchId === branchId && s.date >= from && s.date < today) out.set(s.date, { onTime: s.onTime, late: s.late, missed: s.missed });
+    }
+    for (let d = detail > from ? detail : from; d < today; d = addDays(d, 1)) {
+      out.set(d, countViews(viewsForDay(this.db, branchId, d, this.now(), index)));
+    }
+    return out;
   }
 
   async getBranchSummaries(userId: string, range: 'today' | '30d') {
     const u = this.user(userId);
     const now = this.now();
-    const today = dateKey(now);
+    const today = this.today();
     const branches = this.db.branches.filter((b) => u.role === 'owner' || (u.role === 'manager' && u.branchId === b.id));
     const index = completionIndex(this.db);
     return branches
@@ -419,11 +515,10 @@ export class LocalRepository implements Repository {
       .map((branch) => {
         const counts = countViews(viewsForDay(this.db, branch.id, today, now, index));
         if (range === '30d') {
-          for (const s of this.db.dayStats) {
-            if (s.branchId !== branch.id || s.date >= today) continue;
-            counts.onTime += s.onTime;
-            counts.late += s.late;
-            counts.missed += s.missed;
+          for (const [, c] of this.earlierDays(branch.id, addDays(today, -30), index)) {
+            counts.onTime += c.onTime;
+            counts.late += c.late;
+            counts.missed += c.missed;
           }
         }
         const pct = percentages(counts);
@@ -434,10 +529,12 @@ export class LocalRepository implements Repository {
   async getCalendar(userId: string, branchId: string): Promise<DayCell[]> {
     const u = this.user(userId);
     this.requireBranchView(u, branchId);
-    const today = dateKey(this.now());
-    const cells: DayCell[] = this.db.dayStats
-      .filter((s) => s.branchId === branchId && s.date < today)
-      .map((s) => ({ date: s.date, counts: { onTime: s.onTime, late: s.late, missed: s.missed }, total: s.onTime + s.late + s.missed }));
+    const today = this.today();
+    const cells: DayCell[] = [...this.earlierDays(branchId, '')].map(([date, counts]) => ({
+      date,
+      counts,
+      total: counts.onTime + counts.late + counts.missed,
+    }));
     const counts = countViews(viewsForDay(this.db, branchId, today, this.now()));
     cells.push({ date: today, counts, total: counts.onTime + counts.late + counts.missed });
     return cells.sort((a, b) => a.date.localeCompare(b.date));
@@ -466,13 +563,13 @@ export class LocalRepository implements Repository {
   async getPhotos(userId: string, branchId: string, date?: string) {
     const u = this.user(userId);
     this.requireBranchView(u, branchId);
-    return this.photoItems(u, (c) => c.branchId === branchId && (!date || dateKey(c.doneAt) === date));
+    return this.photoItems(u, (c) => c.branchId === branchId && (!date || businessDate(c.doneAt) === date));
   }
 
   async getComparePhotos(userId: string, compareKey: string, date: string) {
     const u = this.user(userId);
     this.requireOwner(u);
-    const items = this.photoItems(u, (c, t) => t.compareKey === compareKey && dateKey(c.dueAt) === date && !c.instanceKey.includes('#'));
+    const items = this.photoItems(u, (c, t) => t.compareKey === compareKey && businessDate(c.dueAt) === date && !c.instanceKey.includes('#'));
     // One photo per branch: the latest.
     const byBranch = new Map<string, PhotoItem>();
     for (const it of items) if (!byBranch.has(it.branch.id)) byBranch.set(it.branch.id, it);
@@ -491,10 +588,34 @@ export class LocalRepository implements Repository {
     const u = this.user(userId);
     this.requireOwner(u);
     const now = this.now();
+    if (!input.name.ar.trim() && !input.name.en.trim()) throw new Error('name_required');
+    const branch = this.db.branches.find((b) => b.id === input.branchId);
+    if (!branch || !branch.sectionIds.includes(input.sectionId)) throw new Error('not_found');
     if (input.id) {
       const t = this.db.templates.find((x) => x.id === input.id);
-      if (!t) throw new Error('not_found');
-      Object.assign(t, input, { updatedAt: now });
+      if (!t || t.branchId !== input.branchId) throw new Error('not_found');
+      const schedule = (x: Schedule): Schedule => ({
+        kind: x.kind,
+        time: x.time,
+        intervalMin: x.intervalMin,
+        startTime: x.startTime,
+        endTime: x.endTime,
+        active: x.active,
+      });
+      if (JSON.stringify(schedule(t)) !== JSON.stringify(schedule(input))) {
+        t.past = [...(t.past ?? []), { ...schedule(t), until: now }];
+      }
+      // Keep the printed code, so turning QR off and on again still matches the sticker on the wall.
+      if (t.qrCode && !input.qrCode) t.lastQrCode = t.qrCode;
+      Object.assign(t, schedule(input), {
+        sectionId: input.sectionId,
+        name: input.name,
+        instruction: input.instruction,
+        requirePhoto: input.requirePhoto,
+        deviceId: input.deviceId,
+        qrCode: input.qrCode,
+        updatedAt: now,
+      });
       this.audit(userId, 'checklist_edit', { ar: `تعديل مهمة: ${t.name.ar}`, en: `Edited task: ${t.name.en}` });
       this.changed();
       return t;
@@ -505,6 +626,7 @@ export class LocalRepository implements Repository {
       id: newId(`${input.branchId}_custom`),
       companyId: u.companyId,
       sortOrder: maxOrder + 1,
+      createdAt: now,
       updatedAt: now,
     };
     this.db.templates.push(t);
@@ -520,6 +642,8 @@ export class LocalRepository implements Repository {
     this.requireOwner(u);
     const b = this.db.branches.find((x) => x.id === branchId);
     if (!b) throw new Error('not_found');
+    if (openTime === closeTime) throw new Error('same_time');
+    if (b.openTime === openTime && b.closeTime === closeTime) return;
     b.openTime = openTime;
     b.closeTime = closeTime;
     this.audit(userId, 'hours_edit', {
@@ -534,6 +658,9 @@ export class LocalRepository implements Repository {
     this.requireOwner(u);
     const d = this.db.devices.find((x) => x.id === deviceId);
     if (!d) throw new Error('not_found');
+    const merged = { ...d, ...patch };
+    if (!(merged.min < merged.max)) throw new Error('bad_range');
+    if (JSON.stringify(merged) === JSON.stringify(d)) return;
     Object.assign(d, patch);
     this.audit(userId, 'range_edit', { ar: `${d.name.ar}: ${d.min} إلى ${d.max}`, en: `${d.name.en}: ${d.min} to ${d.max}` });
     this.changed();
@@ -542,7 +669,10 @@ export class LocalRepository implements Repository {
   async updateSettings(userId: string, patch: Partial<DB['settings']>) {
     const u = this.user(userId);
     this.requireOwner(u);
-    Object.assign(this.db.settings, patch);
+    if (Object.values(patch).some((v) => !Number.isFinite(v) || v < 1)) throw new Error('bad_value');
+    const s = this.db.settings;
+    if ((Object.keys(patch) as (keyof typeof patch)[]).every((k) => s[k] === patch[k])) return;
+    Object.assign(s, patch);
     this.audit(userId, 'settings_edit', { ar: 'تعديل الإعدادات', en: 'Settings changed' });
     this.changed();
   }
@@ -586,6 +716,8 @@ export class LocalRepository implements Repository {
     if (!items.some((i) => i.id === input.itemId)) throw new AccessError('item_not_for_section');
     if (!(input.qty > 0)) throw new Error('qty_required');
     const now = this.now();
+    const twin = this.justCreated(userId, u.branchId!, input.itemId, input.qty);
+    if (twin) return twin;
     const req: ShortageRequest = {
       id: newId('short'),
       companyId: u.companyId,
@@ -605,11 +737,11 @@ export class LocalRepository implements Repository {
     return req;
   }
 
-  /** Who may make (or take back) the step that leads to `to`. */
-  private canDoShortageStep(u: User, s: ShortageRequest, to: ShortageStatus) {
-    if (u.role === 'warehouse' || u.role === 'owner') return true;
-    // The branch that asked may confirm it was received.
-    return to === 'received' && u.branchId === s.branchId;
+  /** The same request from the same person seconds ago is a double tap, not a second order. */
+  private justCreated(userId: string, branchId: string, itemId: string, qty: number) {
+    return this.db.shortages.find(
+      (s) => s.createdBy === userId && s.branchId === branchId && s.itemId === itemId && s.qty === qty && Math.abs(this.now() - s.createdAt) < 5000,
+    );
   }
 
   private shortage(id: string) {
@@ -618,12 +750,14 @@ export class LocalRepository implements Repository {
     return s;
   }
 
-  async advanceShortage(userId: string, id: string, opts?: { sentQty?: number }) {
+  async advanceShortage(userId: string, id: string, opts?: { sentQty?: number; from?: ShortageStatus }) {
     const u = this.user(userId);
     const s = this.shortage(id);
+    // The card was already moved (double tap, or someone else was faster).
+    if (opts?.from && opts.from !== s.status) return;
     const next = SHORTAGE_FLOW[SHORTAGE_FLOW.indexOf(s.status) + 1];
     if (!next) return;
-    if (!this.canDoShortageStep(u, s, next)) throw new AccessError();
+    if (!canDoShortageStep(u, s, next)) throw new AccessError();
     const entry: ShortageRequest['history'][number] = { status: next, at: this.now(), by: userId };
     if (next === 'sent') {
       const sentQty = opts?.sentQty ?? s.qty;
@@ -639,7 +773,7 @@ export class LocalRepository implements Repository {
   async undoShortage(userId: string, id: string) {
     const u = this.user(userId);
     const s = this.shortage(id);
-    if (!this.canDoShortageStep(u, s, s.status)) throw new AccessError();
+    if (!canDoShortageStep(u, s, s.status)) throw new AccessError();
     // A send the branch never asked for has no earlier step: undoing it removes it.
     if (s.origin === 'warehouse' && s.status === 'sent') {
       this.db.shortages = this.db.shortages.filter((x) => x.id !== id);
@@ -680,6 +814,8 @@ export class LocalRepository implements Repository {
       this.db.sections.find((sec) => branch.sectionIds.includes(sec.id) && item.sectionKeys.includes(sec.key)) ??
       this.db.sections.find((sec) => item.sectionKeys.includes(sec.key))!;
     const now = this.now();
+    const twin = this.justCreated(userId, branch.id, item.id, input.qty);
+    if (twin) return twin;
     const note = input.note?.trim() || undefined;
     const req: ShortageRequest = {
       id: newId('short'),
@@ -705,7 +841,9 @@ export class LocalRepository implements Repository {
   // ---------------- demo ----------------
 
   demoInfo() {
-    return { now: this.now(), startedAt: (this.db as DB | undefined)?.demo.startedAt ?? 0 };
+    return { now: this.now(), startedAt: (this.db as DB | undefined)?.demo.startedAt ?? 0,
+      stale: !!(this.db as DB | undefined) && this.db.demo.today !== dateKey(this.realNow()),
+    };
   }
 
   async demoSkip(ms: number) {
@@ -726,8 +864,8 @@ export class LocalRepository implements Repository {
     await this.photos.clear();
     this.db = createSeedDB(this.realNow());
     this.sessionUserId = keepSession && this.db.users.some((u) => u.id === keepSession) ? keepSession : null;
-    await this.flush();
     this.changed();
+    await this.flush();
   }
 }
 

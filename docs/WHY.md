@@ -19,7 +19,7 @@ The 4 branches:
 
 ### Expo + React Native + TypeScript, opened in Expo Go
 - **Why:** the owner asked to try it on a phone without installing anything from a store and without paying for builds. Expo Go opens it from a QR code.
-- **Consequence:** Expo Go only includes Expo's own native modules. So the demo uses only those: `expo-camera` (photos and QR), `expo-audio` (alarm sound), `expo-file-system` (saving photos), `@react-native-async-storage/async-storage` (data).
+- **Consequence:** Expo Go only includes Expo's own native modules. So the demo uses only those: `expo-camera` (photos and QR), `expo-audio` (alarm sound), `expo-file-system` (saving photos), `@react-native-async-storage/async-storage` (data), `expo-network` (the "no internet" notice).
 - **SDK 58** was the latest stable Expo SDK when this was built.
 - Screens use **Expo Router**: every file in `src/app/` is a screen. Non-screen code lives outside `src/app/`.
 
@@ -40,6 +40,8 @@ The 4 branches:
 
 ## Time and status rules
 
+- **The working day runs from 5 AM to 5 AM.** A closing task finished at 12:20 AM belongs to the evening before, and stays on the employee's list after midnight.
+- **A new or edited task counts from the moment it is saved.** Adding a 15-minute task at 11 AM does not create missed rounds for the morning, and past days keep the schedule they had.
 - **Amman time is fixed at UTC+3.** Jordan stopped changing clocks in 2022. A fixed offset avoids depending on time-zone data, which is unreliable on some cheap Android phones.
 - **Opening checklist** opens 90 minutes before the branch opens and must be done by opening time. **Closing checklist** runs until 45 minutes after closing.
 - **Repeating tasks** (bathroom every 15 minutes, fridge temperatures every 2 hours) can be done a little early: up to 15 minutes, or a third of the interval if that is shorter.
@@ -52,6 +54,7 @@ The 4 branches:
   - the employee is alarmed when a task is due, and again 5 minutes late;
   - the manager is alarmed 10 minutes late, or 5 minutes late for 15-minute tasks;
   - only one manager alarm per task;
+  - an alarm waits while the camera, the scanner or a question is open, so it never covers what the person is doing;
   - if nobody from that section is on shift, the manager is alarmed instead.
 - All these numbers are sample values. The owner can change them in **Settings**, along with opening hours, temperature ranges and photo retention (60 days).
 
@@ -61,13 +64,17 @@ The 4 branches:
 - React Native's built-in right-to-left switch (`I18nManager.forceRTL`) needs an app restart. That is bad on a shared kitchen phone and does not work well in Expo Go.
 - So the app **flips its own layout**: `useI18n().dir` gives the row direction and text alignment for the chosen language, and every screen uses it.
 - Branch landmarks are written in Arabic letters ("بجانب توب آند توب") because English inside Arabic text with brackets breaks the line order.
-- Font: **IBM Plex Sans Arabic**, which is clear at small sizes and covers both languages.
+- Fonts: **IBM Plex Sans Arabic** for reading, which is clear at small sizes and covers both languages, and **Lalezar** for headings and big numbers, a heavy Arabic poster face like the lettering on restaurant signs. Both are bundled with the app.
 
 ## Design rules (from the brief)
 
-- One main color (dark teal `#0E5E55`) and one accent (amber `#E5A031`) on an off-white background (`#F6F4EF`). Defined in `src/ui/theme.ts`.
-- **Red only means late, missed or out of range.** Warnings that are not failures (a wrong QR code, a wrong password, "due now") use the amber accent.
-- No gradients, shadows, glass effects, emojis or purple. Corner radius is small (6).
+- One main color (dark teal `#0E5E55`) and one accent (mustard `#FFC21A`) on a pale green-grey background (`#E9EDE8`). Defined in `src/ui/theme.ts`, with all sizes and spacing. Body text is 18, nothing is under 13.
+- **Red only means late, missed or out of range.** Warnings that are not failures (a wrong QR code, a wrong password, "due now") use the mustard accent.
+- No gradients, shadows, glass effects, emojis or purple. Corner radius is small (4).
+- The look comes from a chicken shop counter: a checkered paper strip under the header, and what is due now as a mustard kitchen ticket with a torn edge. Those are the only decorations.
+- **The main action is always at the bottom of the screen,** where the thumb is, and so are the tabs. A task has one big button that is always the next step: scan, then camera, then done.
+- **The owner's first screen answers one question:** what was missed, by whom, at which branch. Comparing branches is the second tab.
+- **Ask before what cannot be taken back:** ending a shift, leaving unsaved work, a temperature outside the range, signing out. The safe answer is the big button.
 - Built for busy kitchens and cheap phones:
   - big buttons;
   - a number pad for temperatures instead of the keyboard;
@@ -109,11 +116,12 @@ The 4 branches:
 - **Sample data** (`src/data/seed/`): made-up staff names, today's history with some late and missed tasks, 30 days of daily results, and seeded shortages. Tabarbour is the weakest branch on purpose, so the owner screen has something to show.
 - **Sample photos** are simple flat drawings generated by `scripts/generate-assets.py` (no stock photos). The same script makes the app icon, splash image and alarm sound.
 - Every demo account uses the password `1234`. The real app will use proper sign-in.
+- **The data format number (`SCHEMA_VERSION`) stays at 5.** Raising it makes the app drop the saved data on phones that already have the demo, so new fields are optional instead.
 
 ## How it was tested
 
-- `npm test`: 24 unit tests on the rules (status, alarms, roles, report, shortages, reset).
-- `e2e/demo-walkthrough.cjs`: a Playwright run on the web build at phone size with a fake camera, covering all 8 demo steps, the role limits, the out-of-range temperature and the reset: 32 checks. Screens carry `testID`s for this.
+- `npm test`: 43 unit tests on the rules and storage (status, alarms, roles, report, shortages, reset, audit bugs).
+- `e2e/demo-walkthrough.cjs` and `e2e/edge-cases.cjs`: Playwright runs on the web build at phone size with a fake camera, in Arabic and English (36 and 40 checks). See `README.md`. Screens carry `testID`s for this.
 - Typecheck (`npm run typecheck`), lint (`npx expo lint`) and Android/iOS bundling (`npx expo export -p android -p ios`).
 - **Not yet tested on a real phone.** The camera, QR scanner, sound, vibration and right-to-left layout need a check on a real iPhone and Android.
 
@@ -143,6 +151,6 @@ src/ui/                  Shared components, theme, camera, QR scanner, number pa
 src/lib/                 Amman time helpers, seeded random
 assets/                  Icon, splash, sample photos, alarm sound
 scripts/                 Generates the assets above
-e2e/                     Browser walkthrough test
-docs/                    This file and the Arabic demo script
+e2e/                     Browser tests: demo walkthrough and edge cases
+docs/                    This file, the audit, and the Arabic demo and video scripts
 ```
