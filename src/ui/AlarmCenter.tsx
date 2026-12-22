@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { Modal, ScrollView, View } from 'react-native';
-import { router } from 'expo-router';
+import { router, useGlobalSearchParams, usePathname } from 'expo-router';
 import { useQuery, useRepo } from '../data/RepoProvider';
-import { useI18n } from '../i18n';
+import { temp, useI18n } from '../i18n';
+import { useIsBusy } from './busy';
 import { Alarm, AlarmKind, TaskView } from '../data/types';
 import { managerDelayMin } from '../data/rules/engine';
 import { Button, Card, Icon, IconName, Row, Txt } from './components';
-import { colors, radius, space } from './theme';
+import { colors, MAX_WIDTH, radius, space } from './theme';
 import { useCatalog, useLabels } from './labels';
 import { playAlarm, stopAlarm } from './alarmSound';
 import { MIN } from '../lib/time';
@@ -21,12 +22,17 @@ const SEVERITY: Record<AlarmKind, number> = { due: 1, late: 2, no_one_on_shift: 
  */
 export function AlarmCenter() {
   const { repo, ready, user, now, version } = useRepo();
-  const { t } = useI18n();
+  const { t, tl, duration } = useI18n();
+  const covered = useIsBusy();
+  const path = usePathname();
+  const { key: openKey } = useGlobalSearchParams<{ key?: string }>();
+  /** The task on screen right now: no need to alarm someone who is already doing it. */
+  const working = user?.role === 'employee' && path.startsWith('/task') ? openKey : undefined;
   const catalog = useCatalog();
   const L = useLabels(catalog.data);
 
   useEffect(() => {
-    if (ready) void repo.checkAlarms();
+    if (ready) repo.checkAlarms().catch(() => {});
   }, [ready, now, version, repo]);
 
   const enabled = !!user && (user.role === 'employee' || user.role === 'manager');
@@ -45,8 +51,8 @@ export function AlarmCenter() {
   const startedAt = repo.demoInfo().startedAt;
   const pending = useMemo(() => {
     if (!user || !alarms.data) return [];
-    return alarms.data.filter((a) => a.targetUserIds.includes(user.id) && !a.seenBy.includes(user.id) && a.createdAt > startedAt);
-  }, [alarms.data, user, startedAt]);
+    return alarms.data.filter((a) => a.targetUserIds.includes(user.id) && !a.seenBy.includes(user.id) && a.createdAt > startedAt && a.instanceKey !== working);
+  }, [alarms.data, user, startedAt, working]);
 
   // One card per task, showing the most serious alarm for it.
   const cards = useMemo(() => {
@@ -68,7 +74,8 @@ export function AlarmCenter() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingIds]);
 
-  if (!user || cards.length === 0) return null;
+  // The sound plays at once; the window waits until the camera or a question is closed.
+  if (!user || cards.length === 0 || covered) return null;
 
   const taskOf = (key: string) => tasks.data?.find((v) => v.key === key);
   const markAll = async () => {
@@ -81,6 +88,7 @@ export function AlarmCenter() {
   const managerName = L.userName(catalog.data?.users.find((u) => u.role === 'manager' && u.branchId === user.branchId)?.id);
   const managerWasAlerted =
     !isManager &&
+    !!catalog.data &&
     cards.some((c) => {
       const tv = taskOf(c.instanceKey);
       return !!tv && c.kind === 'late' && now - c.dueAt >= managerDelayMin(tv.template, catalog.data!.settings) * MIN;
@@ -92,12 +100,12 @@ export function AlarmCenter() {
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={markAll}>
-      <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'center', padding: space.lg }}>
-        <View testID="alarm-overlay" style={{ backgroundColor: colors.bg, borderRadius: radius * 2, overflow: 'hidden', maxHeight: '90%' }}>
+      <View style={{ flex: 1, backgroundColor: colors.backdrop, justifyContent: 'flex-end', alignItems: 'center', padding: space.md }}>
+        <View testID="alarm-overlay" style={{ width: '100%', maxWidth: MAX_WIDTH, backgroundColor: colors.bg, borderRadius: radius, overflow: 'hidden', maxHeight: '90%' }}>
           <View style={{ backgroundColor: isRed(top.kind) ? colors.danger : colors.accent, padding: space.lg }}>
             <Row gap={space.md}>
               <Icon name="alarm-light" size={34} color={isRed(top.kind) ? '#fff' : colors.onAccent} />
-              <Txt size="xl" weight="bold" color={isRed(top.kind) ? '#fff' : colors.onAccent} style={{ flex: 1 }} testID="alarm-title">
+              <Txt size="xxl" weight="display" color={isRed(top.kind) ? '#fff' : colors.onAccent} style={{ flex: 1 }} testID="alarm-title">
                 {t(titleKey(top.kind))}
               </Txt>
             </Row>
@@ -107,12 +115,13 @@ export function AlarmCenter() {
               const tv = taskOf(a.instanceKey);
               const lateMin = Math.max(0, Math.floor((now - a.dueAt) / MIN));
               const lines: [IconName, string, string][] = [
-                ['clipboard-check-outline', t('taskLabel'), tv ? L.taskName(tv.template) : '…'],
-                ['account', t('employeeLabel'), L.userName(a.employeeId)],
-                ['store-outline', t('branchLabel'), L.branchFull(L.branchById(a.branchId))],
-                ['clock-outline', t('dueLabel'), `${L.clock(a.dueAt)}${lateMin > 0 ? ' · ' + t('minutesLate', { n: lateMin }) : ''}`],
+                ['clipboard-check-outline', t('taskLabel'), tv ? L.taskName(tv.template) : tl(a.taskName)],
+                // The employee knows who and where they are.
+                ...(isManager ? ([['account', t('employeeLabel'), L.userName(a.employeeId)]] as [IconName, string, string][]) : []),
+                ...(!isManager ? [] : ([['store-outline', t('branchLabel'), L.branchShort(L.branchById(a.branchId))]] as [IconName, string, string][])),
+                ['clock-outline', t('dueLabel'), `${L.clock(a.dueAt)}${lateMin > 0 ? ' · ' + t('minutesLate', { n: duration(lateMin) }) : ''}`],
               ];
-              if (a.kind === 'out_of_range' && a.temperature !== undefined) lines.push(['thermometer', t('temperature'), `${a.temperature} °C`]);
+              if (a.kind === 'out_of_range' && a.temperature !== undefined) lines.push(['thermometer', t('temperature'), temp(a.temperature)]);
               return (
                 <Card key={a.id} style={{ gap: space.sm, borderColor: isRed(a.kind) ? colors.danger : colors.accent, borderWidth: 1.5 }}>
                   {cards.length > 1 ? (
@@ -123,7 +132,7 @@ export function AlarmCenter() {
                   {lines.map(([icon, label, value]) => (
                     <Row key={label} gap={space.sm} align="flex-start">
                       <Icon name={icon} size={20} color={colors.muted} />
-                      <Txt size="sm" color={colors.muted} style={{ width: 70 }}>
+                      <Txt size="sm" color={colors.muted} style={{ width: 76 }}>
                         {label}
                       </Txt>
                       <Txt weight="semibold" style={{ flex: 1 }}>
@@ -179,7 +188,7 @@ export function AlarmCenter() {
                 }}
               />
             ) : null}
-            <Button testID="alarm-dismiss" variant="ghost" label={t('ok')} onPress={markAll} />
+            <Button testID="alarm-dismiss" variant="outline" label={t('ok')} onPress={markAll} />
           </View>
         </View>
       </View>

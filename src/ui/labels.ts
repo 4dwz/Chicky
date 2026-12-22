@@ -1,16 +1,17 @@
 import { Catalog } from '../data/repository';
-import { useQuery, useRepo } from '../data/RepoProvider';
+import { useRepo } from '../data/RepoProvider';
 import { useI18n } from '../i18n';
 import { Branch, TaskTemplate } from '../data/types';
 import { StringKey } from '../i18n/strings';
 import { formatClock } from '../lib/time';
 
-export function useCatalog() {
-  const { user } = useRepo();
-  return useQuery<Catalog | null>((repo) => (user ? repo.getCatalog(user.id) : Promise.resolve(null)), [user?.id]);
+/** Names of branches, sections and people. Shared by the whole app. */
+export function useCatalog(): { data: Catalog | null; loading: boolean } {
+  const { catalog } = useRepo();
+  return { data: catalog, loading: !catalog };
 }
 
-/** Display helpers. Always show the brand together with the location. */
+/** Display helpers. A branch is always brand + area: two branches are in Khalda. */
 export function useLabels(catalog: Catalog | null | undefined) {
   const { t, tl, lang } = useI18n();
   const brandNames = (b: Branch) => b.brandIds.map((id) => tl(catalog?.brands.find((x) => x.id === id)?.name)).join(' + ');
@@ -19,11 +20,13 @@ export function useLabels(catalog: Catalog | null | undefined) {
     return lm ? `${tl(b.name)} (${lm})` : tl(b.name);
   };
   return {
+    /** "Chicky · Khalda". Short, and still different for every branch. */
+    branchShort: (b?: Branch) => (b ? `${tl(catalog?.brands.find((x) => x.id === b.brandIds[0])?.name)} · ${tl(b.name)}` : ''),
     branchFull: (b?: Branch) => (b ? `${brandNames(b)} · ${location(b)}` : ''),
     branchBrands: brandNames,
     branchLocation: location,
     branchById: (id?: string) => catalog?.branches.find((b) => b.id === id),
-    userName: (id?: string) => tl(catalog?.users.find((u) => u.id === id)?.name) || '—',
+    userName: (id?: string) => tl(catalog?.users.find((u) => u.id === id)?.name) || t('nobody'),
     sectionName: (id?: string) => tl(catalog?.sections.find((s) => s.id === id)?.name),
     sectionIcon: (id?: string) => catalog?.sections.find((s) => s.id === id)?.icon ?? 'circle-outline',
     device: (id?: string) => catalog?.devices.find((d) => d.id === id),

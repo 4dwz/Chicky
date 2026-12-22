@@ -52,12 +52,16 @@ export interface User {
   id: string;
   companyId: string;
   username: string;
-  /** Demo only. The real app keeps passwords in Supabase Auth, never in this table. */
-  password: string;
   role: Role;
   name: L10n;
   branchId?: string;
   sectionId?: string;
+}
+
+/** Stored account. The password never leaves the data layer: screens only get `User`. */
+export interface Account extends User {
+  /** Demo only. The real app keeps passwords in Supabase Auth, never in this table. */
+  password: string;
 }
 
 export type DeviceKind = 'fryer' | 'fridge' | 'dough';
@@ -76,6 +80,16 @@ export interface Device {
 }
 
 export type ChecklistKind = 'opening' | 'closing' | 'recurring';
+
+/** When a task runs. */
+export interface Schedule {
+  kind: ChecklistKind;
+  time?: string;
+  intervalMin?: number;
+  startTime?: string;
+  endTime?: string;
+  active: boolean;
+}
 
 export interface TaskTemplate {
   id: string;
@@ -96,6 +110,8 @@ export interface TaskTemplate {
   deviceId?: string;
   /** Requires scanning the QR code fixed at the place. */
   qrCode?: string;
+  /** The code used before QR was switched off, kept so the printed sticker still works. */
+  lastQrCode?: string;
   /** Example photo shown to the employee (sample image key). */
   exampleImage?: string;
   /** Bathroom: remind "no people in the photo" before the camera opens. */
@@ -107,6 +123,10 @@ export interface TaskTemplate {
   active: boolean;
   sortOrder: number;
   updatedAt: number;
+  /** The task did not exist before this moment, so nothing earlier can count as missed. */
+  createdAt?: number;
+  /** Earlier schedules, oldest first. Editing a task never rewrites what was already due. */
+  past?: (Schedule & { until: number })[];
 }
 
 export type PhotoRef = { kind: 'sample'; key: string } | { kind: 'uri'; uri: string };
@@ -180,7 +200,7 @@ export interface Reason {
   id: string;
   companyId: string;
   instanceKey: string;
-  employeeId: string;
+  employeeId?: string;
   managerId: string;
   code: ReasonCode;
   note?: string;
@@ -269,6 +289,8 @@ export interface DemoState {
   /** Demo time when the demo was reset. Alarms are only raised for tasks due after this. */
   startedAt: number;
   today: string;
+  /** First day with full task detail. Days before it only have totals. */
+  detailFrom?: string;
 }
 
 export interface DB {
@@ -277,7 +299,7 @@ export interface DB {
   brands: Brand[];
   sections: Section[];
   branches: Branch[];
-  users: User[];
+  users: Account[];
   devices: Device[];
   templates: TaskTemplate[];
   completions: Completion[];
@@ -331,9 +353,23 @@ export interface Counts {
 }
 
 export interface EmployeeReportRow {
-  employee: User;
+  /** Missing when the task was due while nobody from that section was on shift. */
+  employee?: User;
   counts: Counts;
-  items: TaskView[]; // late and missed items
+  items: TaskView[]; // missed, late, and out-of-range readings
+}
+
+/** Same task, same person, same problem: "Clean the bathroom, missed 3 times". */
+export interface IssueGroup {
+  id: string;
+  branchId: string;
+  sectionId: string;
+  employeeId?: string;
+  template: TaskTemplate;
+  status: InstanceStatus;
+  outOfRange: boolean;
+  items: TaskView[];
+  reason?: Reason;
 }
 
 export interface BranchSummary {

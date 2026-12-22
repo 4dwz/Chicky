@@ -34,7 +34,7 @@ beforeEach(async () => {
 describe('demo start', () => {
   test('clock starts at 10:45 Amman time today', () => {
     assert.equal(minutesOfDay(repo.now()), 10 * 60 + 45);
-    assert.equal(formatClock(repo.now(), 'en'), '10:45 AM');
+    assert.equal(formatClock(repo.now(), 'en'), '10:45\u00a0AM');
     assert.equal(dateKey(repo.now()), dateKey(Date.now()));
   });
 
@@ -184,11 +184,11 @@ describe('alarms', () => {
 describe('daily report and owner', () => {
   test('manager report shows who missed what today, and keeps the reason', async () => {
     const rows = await repo.getDailyReport('u_rami', 'khalda-top');
-    const omar = rows.find((r) => r.employee.id === 'u_omar')!;
+    const omar = rows.find((r) => r.employee?.id === 'u_omar')!;
     assert.equal(omar.counts.missed, 1);
     assert.ok(omar.items.some((i) => i.status === 'missed' && i.templateId === 'khalda-top_bathroom'));
     const missed = omar.items.find((i) => i.status === 'missed')!;
-    await repo.setReason('u_rami', { instanceKey: missed.key, employeeId: 'u_omar', code: 'busy', note: 'helped in the kitchen' });
+    await repo.setReason('u_rami', { instanceKeys: [missed.key], employeeId: 'u_omar', code: 'busy', note: 'helped in the kitchen' });
     const reasons = await repo.getReasons('u_rami', 'khalda-top');
     assert.equal(reasons.length, 1);
     assert.equal(reasons[0].note, 'helped in the kitchen');
@@ -197,7 +197,7 @@ describe('daily report and owner', () => {
   test('at 11:00 unfinished opening tasks become missed', async () => {
     await repo.demoSkip(16 * MIN);
     const rows = await repo.getDailyReport('u_rami', 'khalda-top');
-    const tareq = rows.find((r) => r.employee.id === 'u_tareq')!;
+    const tareq = rows.find((r) => r.employee?.id === 'u_tareq')!;
     assert.ok(tareq.items.some((i) => i.templateId === 'khalda-top_sandwich_table' && i.status === 'missed'));
   });
 

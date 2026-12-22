@@ -1,9 +1,10 @@
 import React, { useRef, useState } from 'react';
-import { Modal, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useI18n } from '../i18n';
-import { Button, Icon, Row, Toast, Txt } from './components';
+import { AppModal, Button, Icon, Toast, Txt } from './components';
+import { AskCamera } from './CameraCapture';
 import { colors, space } from './theme';
 
 /**
@@ -34,7 +35,7 @@ export function QrScanner({
   };
 
   return (
-    <Modal
+    <AppModal
       visible={visible}
       animationType="slide"
       onShow={() => {
@@ -66,9 +67,9 @@ export function QrScanner({
             <View style={{ flex: 1, justifyContent: 'center', padding: space.xl, gap: space.md, backgroundColor: colors.bg }}>
               <Icon name="qrcode-scan" size={48} color={colors.primary} style={{ alignSelf: 'center' }} />
               <Txt size="lg" weight="semibold" align="center">
-                {t('cameraPermission')}
+                {t(!permission || permission.canAskAgain ? 'cameraPermission' : 'cameraBlocked')}
               </Txt>
-              {permission ? <Button label={t('allowCamera')} onPress={requestPermission} /> : null}
+              {permission ? <AskCamera canAsk={permission.canAskAgain} ask={requestPermission} /> : null}
             </View>
           )}
           {permission?.granted ? (
@@ -83,16 +84,10 @@ export function QrScanner({
         <View style={{ padding: space.lg, gap: space.md, backgroundColor: '#000' }}>
           {wrong ? <Toast tone="accent" text={t('wrongQr')} /> : null}
           <Button testID="simulate-scan" icon="qrcode" variant="accent" label={t('simulateScan')} onPress={accept} />
-          <Row>
-            <Pressable onPress={onClose} style={{ flex: 1, padding: space.sm }} testID="qr-close">
-              <Txt color="#fff" align="center">
-                {t('cancel')}
-              </Txt>
-            </Pressable>
-          </Row>
+          <Button testID="qr-close" variant="outline" label={t('cancel')} onPress={onClose} />
         </View>
       </SafeAreaView>
-    </Modal>
+    </AppModal>
   );
 }
 
@@ -102,6 +97,6 @@ const styles = StyleSheet.create({
     height: 230,
     borderWidth: 4,
     borderColor: '#fff',
-    borderRadius: 12,
+    borderRadius: 4,
   },
 });

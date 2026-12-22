@@ -7,7 +7,7 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
-    "backgroundColor": "#F6F4EF",
+    "backgroundColor": "#E9EDE8",
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.dawam.ops"
@@ -48,7 +48,7 @@
         {
           "image": "./assets/splash-icon.png",
           "imageWidth": 140,
-          "backgroundColor": "#F6F4EF"
+          "backgroundColor": "#E9EDE8"
         }
       ]
     ]

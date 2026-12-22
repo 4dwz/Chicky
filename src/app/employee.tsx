@@ -1,145 +1,133 @@
 import React, { useState } from 'react';
 import { View } from 'react-native';
-import { Redirect, router } from 'expo-router';
+import { router } from 'expo-router';
 import { useQuery, useRepo } from '../data/RepoProvider';
 import { useI18n } from '../i18n';
 import { TaskView } from '../data/types';
-import { Button, Card, EmptyState, Header, Icon, ProgressBar, Row, Screen, SectionTitle, Segmented, SkeletonList, Txt } from '../ui/components';
-import { colors, space } from '../ui/theme';
+import { BottomTabs, Button, Card, ConfirmSheet, ErrorState, Header, Icon, ProgressBar, Row, Screen, SectionTitle, SkeletonList, Toast, Txt } from '../ui/components';
+import { colors, radius, space } from '../ui/theme';
 import { useCatalog, useLabels } from '../ui/labels';
-import { RequirementIcons, TaskCard, TaskLine } from '../ui/tasks';
+import { RequirementIcons, TaskLine, TaskTicket } from '../ui/tasks';
 import { ShortageList } from '../ui/shortages';
+import { Guard } from '../ui/Guard';
+import { useAction } from '../ui/useAction';
+
+type Tab = 'tasks' | 'shortages';
+const isDueNow = (v: TaskView) => v.status === 'due' || v.status === 'overdue';
 
 export default function EmployeeHome() {
-  const { repo, user, ready } = useRepo();
   const { t } = useI18n();
-  const [tab, setTab] = useState<'tasks' | 'shortages'>('tasks');
+  return (
+    <Guard roles={['employee']} title={t('myTasks')}>
+      <Home />
+    </Guard>
+  );
+}
+
+function Home() {
+  const { user } = useRepo();
+  const { t } = useI18n();
+  const [tab, setTab] = useState<Tab>('tasks');
   const catalog = useCatalog();
   const L = useLabels(catalog.data);
-  const tasks = useQuery((r) => (user ? r.getMyTasks(user.id) : Promise.resolve([])), [user?.id], { live: true });
-  const shift = useQuery((r) => (user ? r.getActiveShift(user.id) : Promise.resolve(null)), [user?.id]);
-
-  if (ready && !user) return <Redirect href="/login" />;
-  if (ready && user && user.role !== 'employee') return <Redirect href="/" />;
-
-  const switchUser = async () => {
-    await repo.logout();
-    router.replace('/login');
-  };
-  const branch = L.branchById(user?.branchId);
+  const tasks = useQuery((r) => r.getMyTasks(user!.id), [user?.id], { live: true });
+  const shift = useQuery((r) => r.getActiveShift(user!.id), [user?.id], { live: true });
+  const due = (tasks.data ?? []).filter(isDueNow).length;
 
   return (
     <Screen
       testID="employee-home"
       header={
         <Header
-          title={L.userName(user?.id)}
-          subtitle={catalog.data ? `${L.sectionName(user?.sectionId)} · ${L.branchFull(branch)}` : ' '}
-          onSwitchUser={switchUser}
+          account
+          title={catalog.data ? L.userName(user?.id) : ' '}
+          subtitle={catalog.data ? `${L.sectionName(user?.sectionId)} · ${L.branchShort(L.branchById(user?.branchId))}` : ' '}
+        />
+      }
+      tabs={
+        <BottomTabs<Tab>
+          value={tab}
+          onChange={setTab}
+          items={[
+            { value: 'tasks', label: t('myTasks'), icon: 'clipboard-check-outline', badge: due },
+            { value: 'shortages', label: t('shortagesTab'), icon: 'package-variant-closed' },
+          ]}
         />
       }
     >
-      <Segmented
-        value={tab}
-        onChange={setTab}
-        options={[
-          { value: 'tasks', label: t('myTasks') },
-          { value: 'shortages', label: t('shortagesTab') },
-        ]}
-      />
       {tab === 'shortages' ? (
-        <View style={{ marginTop: space.lg }}>
-          <ShortageList allowNew />
-        </View>
-      ) : tasks.loading || !catalog.data ? (
+        <ShortageList allowNew />
+      ) : tasks.error ? (
+        <ErrorState error={tasks.error} onRetry={tasks.reload} />
+      ) : tasks.loading || shift.loading || !catalog.data ? (
         <SkeletonList />
       ) : (
-        <TasksTab tasks={tasks.data ?? []} onShift={!!shift.data} shiftStart={shift.data?.startAt} />
+        <TasksTab tasks={tasks.data ?? []} shiftStart={shift.data?.startAt} />
       )}
     </Screen>
   );
 }
 
-function TasksTab({ tasks, onShift, shiftStart }: { tasks: TaskView[]; onShift: boolean; shiftStart?: number }) {
-  const { repo, user } = useRepo();
+/** Due now first, always. Everything else comes after it. */
+function TasksTab({ tasks, shiftStart }: { tasks: TaskView[]; shiftStart?: number }) {
+  const { now } = useRepo();
   const { t } = useI18n();
   const catalog = useCatalog();
   const L = useLabels(catalog.data);
 
-  const now = tasks.filter((v) => v.status === 'due' || v.status === 'overdue' || (v.status === 'open' && (v.kind === 'recurring' || v.isRecheck)));
-  const openEarly = tasks.filter((v) => v.status === 'open' && v.kind !== 'recurring' && !v.isRecheck);
+  const dueNow = tasks.filter(isDueNow);
+  const canStart = tasks.filter((v) => v.status === 'open');
+  const next = tasks.find((v) => v.status === 'upcoming');
   const opening = tasks.filter((v) => v.kind === 'opening' && !v.isRecheck);
   const closing = tasks.filter((v) => v.kind === 'closing' && !v.isRecheck);
-  const recurringTemplates = [...new Map(tasks.filter((v) => v.kind === 'recurring').map((v) => [v.templateId, v.template])).values()];
-  const doneCount = (list: TaskView[]) => list.filter((v) => v.completion).length;
-  const toDo = [...now, ...openEarly];
+  const recurring = [...new Map(tasks.filter((v) => v.kind === 'recurring').map((v) => [v.templateId, v.template])).values()];
+  const allDone = tasks.length > 0 && tasks.every((v) => v.completion || v.status === 'missed');
 
   return (
     <View>
-      <Card style={{ marginTop: space.lg, gap: space.sm, borderColor: onShift ? colors.primary : colors.accent, borderWidth: 1.5 }}>
-        <Row gap={space.sm}>
-          <Icon name={onShift ? 'account-check' : 'account-clock-outline'} color={onShift ? colors.primary : colors.accent} size={26} />
-          <Txt weight="semibold" style={{ flex: 1 }} testID="shift-status">
-            {onShift && shiftStart ? t('onShiftSince', { time: L.clock(shiftStart) }) : t('notOnShift')}
-          </Txt>
-        </Row>
-        {onShift ? (
-          <Button testID="end-shift" size="md" variant="outline" icon="stop-circle-outline" label={t('endShift')} onPress={() => user && repo.endShift(user.id)} />
-        ) : (
-          <>
-            <Button testID="start-shift" icon="play-circle-outline" label={t('startShift')} onPress={() => user && repo.startShift(user.id)} />
-            <Txt size="sm" color={colors.muted}>
-              {t('shiftNote')}
-            </Txt>
-          </>
-        )}
-      </Card>
+      {shiftStart === undefined ? <StartShift /> : null}
 
-      <SectionTitle title={t('nowTitle')} />
-      {toDo.length === 0 ? (
-        <Card>
-          <EmptyState text={t('nothingNow')} />
-        </Card>
-      ) : (
-        <View style={{ gap: space.sm }}>
-          {toDo.map((v) => (
-            <TaskCard key={v.key} view={v} catalog={catalog.data} />
+      {dueNow.length > 0 ? (
+        <View style={{ gap: space.md }} testID="due-now">
+          {dueNow.map((v) => (
+            <TaskTicket key={v.key} view={v} catalog={catalog.data} now={now} />
           ))}
+        </View>
+      ) : (
+        <View testID="nothing-due" style={{ backgroundColor: colors.primarySoft, borderRadius: radius, padding: space.lg, gap: space.xs }}>
+          <Row gap={space.sm}>
+            <Icon name="check-circle" size={30} color={colors.primary} />
+            <Txt size="xl" weight="display" color={colors.primaryDark} style={{ flex: 1 }}>
+              {allDone ? t('allDoneToday') : t('nothingNow')}
+            </Txt>
+          </Row>
+          {canStart.length === 0 && next ? <Txt weight="medium">{t('nextUp', { name: L.taskName(next.template), time: L.clock(next.dueAt) })}</Txt> : null}
         </View>
       )}
 
-      {opening.length > 0 ? (
+      {canStart.length > 0 ? (
         <>
-          <SectionTitle title={t('kind_opening')} right={<Txt color={colors.muted}>{t('doneOf', { done: doneCount(opening), total: opening.length })}</Txt>} />
-          <Card style={{ gap: space.xs, paddingVertical: space.sm }}>
-            <ProgressBar
-              parts={[
-                { value: opening.filter((v) => v.status === 'on_time').length, color: colors.primary },
-                { value: opening.filter((v) => v.status === 'late' || v.status === 'missed').length, color: colors.danger },
-                { value: opening.filter((v) => !v.completion && v.status !== 'missed').length, color: colors.neutralSoft },
-              ]}
-            />
-            {opening.map((v) => (
-              <TaskLine key={v.key} view={v} catalog={catalog.data} />
-            ))}
-          </Card>
+          <SectionTitle title={t('laterTitle')} />
+          <List items={canStart} testPrefix="task" />
         </>
       ) : null}
 
-      {recurringTemplates.length > 0 ? (
+      {opening.length > 0 ? <Checklist title={t('kind_opening')} items={opening} /> : null}
+
+      {recurring.length > 0 ? (
         <>
           <SectionTitle title={t('kind_recurring')} />
           <View style={{ gap: space.sm }}>
-            {recurringTemplates.map((tpl) => {
+            {recurring.map((tpl) => {
               const list = tasks.filter((v) => v.templateId === tpl.id && !v.isRecheck);
-              const next = list.find((v) => !v.completion && v.status !== 'missed');
+              const upNext = list.find((v) => !v.completion && v.status !== 'missed');
               const missed = list.filter((v) => v.status === 'missed').length;
               return (
                 <Card
                   key={tpl.id}
                   testID={`recurring-${tpl.id.split('_').slice(1).join('_')}`}
-                  onPress={next && next.status !== 'upcoming' ? () => router.push({ pathname: '/task/[key]', params: { key: next.key } }) : undefined}
-                  style={{ gap: 4 }}
+                  onPress={upNext && upNext.status !== 'upcoming' ? () => router.push({ pathname: '/task/[key]', params: { key: upNext.key } }) : undefined}
+                  style={{ gap: 2 }}
                 >
                   <Row justify="space-between" align="flex-start">
                     <Txt weight="semibold" style={{ flex: 1 }}>
@@ -149,10 +137,10 @@ function TasksTab({ tasks, onShift, shiftStart }: { tasks: TaskView[]; onShift: 
                   </Row>
                   <Txt size="sm" color={colors.muted}>
                     {L.intervalLabel(tpl.intervalMin)}
-                    {next ? ` · ${t('nextAt', { time: L.clock(next.dueAt) })}` : ''}
+                    {upNext ? ` · ${t('nextAt', { time: L.clock(upNext.dueAt) })}` : ''}
                   </Txt>
-                  <Txt size="sm" color={missed > 0 ? colors.danger : colors.muted}>
-                    {t('todayCounts', { done: doneCount(list), missed })}
+                  <Txt size="sm" weight={missed > 0 ? 'semibold' : 'regular'} color={missed > 0 ? colors.danger : colors.muted}>
+                    {t('todayCounts', { done: list.filter((v) => v.completion).length, missed })}
                   </Txt>
                 </Card>
               );
@@ -161,16 +149,103 @@ function TasksTab({ tasks, onShift, shiftStart }: { tasks: TaskView[]; onShift: 
         </>
       ) : null}
 
-      {closing.length > 0 ? (
-        <>
-          <SectionTitle title={t('kind_closing')} right={<Txt color={colors.muted}>{t('startsAt', { time: L.clock(closing[0].availableAt) })}</Txt>} />
-          <Card style={{ paddingVertical: space.sm }}>
-            {closing.map((v) => (
-              <TaskLine key={v.key} view={v} catalog={catalog.data} />
-            ))}
-          </Card>
-        </>
+      {closing.length > 0 ? <Checklist title={t('kind_closing')} items={closing} /> : null}
+
+      {shiftStart !== undefined ? <EndShift since={shiftStart} dueNow={dueNow.length} /> : null}
+    </View>
+  );
+}
+
+function List({ items, testPrefix }: { items: TaskView[]; testPrefix?: 'line' | 'task' }) {
+  const catalog = useCatalog();
+  return (
+    <Card style={{ paddingVertical: 0 }}>
+      {items.map((v, i) => (
+        <TaskLine key={v.key} view={v} catalog={catalog.data} last={i === items.length - 1} testPrefix={testPrefix} />
+      ))}
+    </Card>
+  );
+}
+
+function Checklist({ title, items }: { title: string; items: TaskView[] }) {
+  const { t } = useI18n();
+  const catalog = useCatalog();
+  const L = useLabels(catalog.data);
+  const done = items.filter((v) => v.completion).length;
+  const started = items.some((v) => v.status !== 'upcoming');
+  return (
+    <>
+      <SectionTitle
+        title={title}
+        right={<Txt color={colors.muted}>{started ? t('doneOf', { done, total: items.length }) : t('startsAt', { time: L.clock(items[0].availableAt) })}</Txt>}
+      />
+      {started ? (
+        <View style={{ marginBottom: space.sm }}>
+          <ProgressBar
+            parts={[
+              { value: items.filter((v) => v.status === 'on_time').length, color: colors.primary },
+              { value: items.filter((v) => v.status === 'late').length, color: colors.late },
+              { value: items.filter((v) => v.status === 'missed').length, color: colors.danger },
+              { value: items.filter((v) => !v.completion && v.status !== 'missed').length, color: colors.neutralSoft },
+            ]}
+          />
+        </View>
       ) : null}
+      <List items={items} />
+    </>
+  );
+}
+
+function StartShift() {
+  const { repo, user } = useRepo();
+  const { t } = useI18n();
+  const action = useAction();
+  return (
+    <Card style={{ gap: space.sm, marginBottom: space.lg, borderColor: colors.text, borderWidth: 2 }}>
+      <Txt size="lg" weight="bold" testID="shift-status">
+        {t('notOnShift')}
+      </Txt>
+      <Txt size="sm" color={colors.muted}>
+        {t('shiftNote')}
+      </Txt>
+      {action.error ? <Toast tone="accent" text={action.error} /> : null}
+      <Button testID="start-shift" icon="play-circle-outline" label={t('startShift')} loading={action.busy} onPress={() => action.run(() => repo.startShift(user!.id))} />
+    </Card>
+  );
+}
+
+/** At the very bottom and behind a question: ending a shift by accident silences the alarms. */
+function EndShift({ since, dueNow }: { since: number; dueNow: number }) {
+  const { repo, user } = useRepo();
+  const { t, count } = useI18n();
+  const catalog = useCatalog();
+  const L = useLabels(catalog.data);
+  const action = useAction();
+  const [asking, setAsking] = useState(false);
+  return (
+    <View style={{ marginTop: space.xl, gap: space.sm }}>
+      <Row justify="space-between">
+        <Row gap={space.sm} style={{ flex: 1 }}>
+          <Icon name="account-check" color={colors.primary} />
+          <Txt weight="medium" testID="shift-status" style={{ flex: 1 }}>
+            {t('onShiftSince', { time: L.clock(since) })}
+          </Txt>
+        </Row>
+        <Button testID="end-shift" size="sm" variant="outline" label={t('endShift')} onPress={() => setAsking(true)} />
+      </Row>
+      {action.error ? <Toast tone="accent" text={action.error} /> : null}
+      <ConfirmSheet
+        visible={asking}
+        title={t('endShiftTitle')}
+        body={`${dueNow > 0 ? `${t('endShiftOpen', { n: count(dueNow, 'task') })} ` : ''}${t('endShiftBody')}`}
+        yes={t('endShift')}
+        no={t('stay')}
+        busy={action.busy}
+        onNo={() => setAsking(false)}
+        onYes={async () => {
+          if (await action.run(() => repo.endShift(user!.id))) setAsking(false);
+        }}
+      />
     </View>
   );
 }

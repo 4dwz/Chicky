@@ -3,20 +3,15 @@ import { Pressable, TextInput, View } from 'react-native';
 import { router } from 'expo-router';
 import { useQuery, useRepo } from '../data/RepoProvider';
 import { useI18n } from '../i18n';
-import { ShortageItem, ShortageRequest, ShortageStatus, User } from '../data/types';
-import { Button, Card, EmptyState, Icon, Pill, Row, SkeletonList, Txt, styles as baseStyles } from './components';
-import { colors, fonts, radius, space } from './theme';
+import { canDoShortageStep } from '../data/rules/engine';
+import { ShortageItem, ShortageRequest, ShortageStatus } from '../data/types';
+import { Button, Card, EmptyState, ErrorState, Icon, Pill, Row, SkeletonList, Toast, Txt, styles as baseStyles } from './components';
+import { colors, fonts, radius, space, TAP } from './theme';
+import { useAction } from './useAction';
 import { useCatalog, useLabels } from './labels';
 import { formatDate, dateKey } from '../lib/time';
 
 export const SHORTAGE_FLOW: ShortageStatus[] = ['new', 'preparing', 'sent', 'received'];
-
-/** Same rule as the repository: who may make (or take back) the step that leads to `to`. */
-function canDoStep(user: User | null | undefined, req: ShortageRequest, to: ShortageStatus) {
-  if (!user) return false;
-  if (user.role === 'warehouse' || user.role === 'owner') return true;
-  return to === 'received' && user.branchId === req.branchId;
-}
 
 const fmtQty = (n: number) => String(Math.round(n * 100) / 100);
 
@@ -27,8 +22,8 @@ function Steps({ status }: { status: ShortageStatus }) {
     <View style={[dir.row, { gap: 4 }]}>
       {SHORTAGE_FLOW.map((s, i) => (
         <View key={s} style={{ flex: 1, gap: 4 }}>
-          <View style={{ height: 6, borderRadius: 3, backgroundColor: i <= idx ? colors.primary : colors.neutralSoft }} />
-          <Txt size="xs" align="center" weight={i === idx ? 'bold' : 'regular'} color={i <= idx ? colors.text : colors.faint} numberOfLines={1}>
+          <View style={{ height: 6, borderRadius: 2, backgroundColor: i <= idx ? colors.primary : colors.neutralSoft }} />
+          <Txt size="xs" align="center" weight={i === idx ? 'bold' : 'regular'} color={i <= idx ? colors.text : colors.faint} numberOfLines={1} style={{ fontSize: 13 }}>
             {t(`sh_${s}`)}
           </Txt>
         </View>
@@ -46,7 +41,7 @@ export function QtyInput({ value, onChange, unit, testID }: { value: number; onC
   const set = (v: number) => onChange(Math.max(0, Math.round(v * 100) / 100));
   return (
     <View style={[dir.ltrRow, { alignItems: 'center', gap: space.sm }]}>
-      <Pressable testID={testID ? `${testID}-minus` : undefined} accessibilityLabel="-" style={baseStyles.stepBtn} onPress={() => set(Math.max(1, value - 1))}>
+      <Pressable testID={testID ? `${testID}-minus` : undefined} accessibilityRole="button" accessibilityLabel={`${unit ?? ''} -`} style={baseStyles.stepBtn} onPress={() => set(Math.max(1, value - 1))}>
         <Icon name="minus" size={26} color={colors.primary} />
       </Pressable>
       <View style={{ flex: 1, minWidth: 90, gap: 2 }}>
@@ -62,7 +57,7 @@ export function QtyInput({ value, onChange, unit, testID }: { value: number; onC
           inputMode="decimal"
           selectTextOnFocus
           style={{
-            height: 52,
+            height: 54,
             borderWidth: 1.5,
             borderColor: value > 0 ? colors.primary : colors.border,
             borderRadius: radius,
@@ -79,7 +74,7 @@ export function QtyInput({ value, onChange, unit, testID }: { value: number; onC
           </Txt>
         ) : null}
       </View>
-      <Pressable testID={testID ? `${testID}-plus` : undefined} accessibilityLabel="+" style={baseStyles.stepBtn} onPress={() => set(value + 1)}>
+      <Pressable testID={testID ? `${testID}-plus` : undefined} accessibilityRole="button" accessibilityLabel={`${unit ?? ''} +`} style={baseStyles.stepBtn} onPress={() => set(value + 1)}>
         <Icon name="plus" size={26} color={colors.primary} />
       </Pressable>
     </View>
@@ -162,7 +157,7 @@ function History({ req, unit }: { req: ShortageRequest; unit: string }) {
             <Icon
               name={h.action === 'undo' ? 'undo-variant' : h.action === 'qty' ? 'pencil-outline' : 'circle-small'}
               size={16}
-              color={h.action ? colors.accent : colors.muted}
+              color={h.action ? colors.accentText : colors.muted}
             />
             <Txt size="xs" color={colors.muted} style={{ flex: 1 }}>
               {what} · {L.clock(h.at)}
@@ -193,35 +188,30 @@ export function ShortageCard({
   const L = useLabels(catalog.data);
   const [editing, setEditing] = useState<null | 'send' | 'fix'>(null);
   const [showLog, setShowLog] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const action = useAction();
+  const busy = action.busy;
   const idx = SHORTAGE_FLOW.indexOf(req.status);
   const next = SHORTAGE_FLOW[idx + 1];
   const unit = tl(item?.unit);
   const isWarehouse = user?.role === 'warehouse' || user?.role === 'owner';
-  const showAction = !!next && canDoStep(user, req, next);
+  const showAction = !!next && !!user && canDoShortageStep(user, req, next);
   const fromWarehouse = req.origin === 'warehouse';
-  const canUndo = req.status !== 'new' && canDoStep(user, req, req.status);
+  const canUndo = req.status !== 'new' && !!user && canDoShortageStep(user, req, req.status);
   const sentQty = req.sentQty;
   const gap = sentQty !== undefined && !fromWarehouse ? sentQty - req.qty : 0;
   const hasEdits = req.history.some((h) => h.action);
   const when = dateKey(req.createdAt) === dateKey(now) ? L.clock(req.createdAt) : `${formatDate(dateKey(req.createdAt), lang)} ${L.clock(req.createdAt)}`;
 
   const run = async (fn: () => Promise<void>) => {
-    if (!user || busy) return;
-    setBusy(true);
-    try {
-      await fn();
-      onChanged?.(req.id);
-    } finally {
-      setBusy(false);
-    }
+    if (!user) return;
+    if (await action.run(fn)) onChanged?.(req.id);
   };
 
   return (
     <Card style={{ gap: space.sm }} testID={`shortage-${req.id}`}>
       <Row justify="space-between" align="flex-start">
         <View style={{ flex: 1 }}>
-          <Txt size="lg" weight="bold">
+          <Txt size="xl" weight="display">
             {tl(item?.name)}
           </Txt>
           {sentQty !== undefined && gap !== 0 ? (
@@ -254,7 +244,7 @@ export function ShortageCard({
       </Row>
       {showBranch ? (
         <Txt size="sm" color={colors.muted}>
-          {L.branchFull(L.branchById(req.branchId))} · {L.sectionName(req.sectionId)}
+          {L.branchShort(L.branchById(req.branchId))} · {L.sectionName(req.sectionId)}
         </Txt>
       ) : null}
       {req.note ? (
@@ -262,11 +252,13 @@ export function ShortageCard({
           “{req.note}”
         </Txt>
       ) : null}
-      <Txt size="xs" color={colors.faint}>
+      <Txt size="xs" color={colors.muted}>
         {when}
         {catalog.data?.users.some((u) => u.id === req.createdBy) ? ` · ${t('by', { name: L.userName(req.createdBy) })}` : ''}
       </Txt>
       <Steps status={req.status} />
+
+      {action.error ? <Toast tone="accent" text={action.error} /> : null}
 
       {editing ? (
         <SentQtyEditor
@@ -276,7 +268,7 @@ export function ShortageCard({
           onCancel={() => setEditing(null)}
           onConfirm={(qty) =>
             run(async () => {
-              if (editing === 'send') await repo.advanceShortage(user!.id, req.id, { sentQty: qty });
+              if (editing === 'send') await repo.advanceShortage(user!.id, req.id, { sentQty: qty, from: req.status });
               else await repo.updateSentQty(user!.id, req.id, qty);
               setEditing(null);
             })
@@ -288,24 +280,24 @@ export function ShortageCard({
           size="md"
           loading={busy}
           variant={next === 'received' ? 'outline' : 'primary'}
-          label={next === 'received' && !isWarehouse ? t('confirmReceived') : t('moveTo', { status: t(`sh_${next}`) })}
-          onPress={() => (next === 'sent' ? setEditing('send') : run(() => repo.advanceShortage(user!.id, req.id)))}
+          label={next === 'received' && !isWarehouse ? t('confirmReceived') : t(`step_${next as 'preparing' | 'sent' | 'received'}`)}
+          onPress={() => (next === 'sent' ? setEditing('send') : run(() => repo.advanceShortage(user!.id, req.id, { from: req.status })))}
         />
       ) : null}
 
       {!editing ? (
         <Row justify="space-between" gap={space.sm} wrap>
           <Row gap={space.sm} wrap>
-            <Pressable testID={`log-${req.id}`} onPress={() => setShowLog((v) => !v)} hitSlop={8} style={{ paddingVertical: 6 }}>
+            <Pressable testID={`log-${req.id}`} onPress={() => setShowLog((v) => !v)} hitSlop={8} style={{ minHeight: TAP, justifyContent: 'center' }}>
               <Row gap={4}>
-                <Icon name={showLog ? 'chevron-up' : 'history'} size={18} color={hasEdits ? colors.accent : colors.muted} />
-                <Txt size="sm" weight="semibold" color={hasEdits ? '#7A5208' : colors.muted}>
+                <Icon name={showLog ? 'chevron-up' : 'history'} size={18} color={hasEdits ? colors.accentText : colors.muted} />
+                <Txt size="sm" weight="semibold" color={hasEdits ? colors.accentText : colors.muted}>
                   {t('historyLog')}
                 </Txt>
               </Row>
             </Pressable>
             {isWarehouse && req.status === 'sent' ? (
-              <Pressable testID={`edit-sent-${req.id}`} onPress={() => setEditing('fix')} hitSlop={8} style={{ paddingVertical: 6 }}>
+              <Pressable testID={`edit-sent-${req.id}`} onPress={() => setEditing('fix')} hitSlop={8} style={{ minHeight: TAP, justifyContent: 'center' }}>
                 <Row gap={4}>
                   <Icon name="pencil-outline" size={18} color={colors.primary} />
                   <Txt size="sm" weight="semibold" color={colors.primary}>
@@ -316,7 +308,7 @@ export function ShortageCard({
             ) : null}
           </Row>
           {canUndo ? (
-            <Pressable testID={`undo-${req.id}`} disabled={busy} onPress={() => run(() => repo.undoShortage(user!.id, req.id))} hitSlop={8} style={{ paddingVertical: 6 }}>
+            <Pressable testID={`undo-${req.id}`} disabled={busy} onPress={() => run(() => repo.undoShortage(user!.id, req.id))} hitSlop={8} style={{ minHeight: TAP, justifyContent: 'center' }}>
               <Row gap={4}>
                 <Icon name="undo-variant" size={18} color={colors.muted} />
                 <Txt size="sm" weight="semibold" color={colors.muted}>
@@ -348,6 +340,7 @@ export function ShortageList({ statuses, showBranch, allowNew }: { statuses?: Sh
     const lists = await Promise.all(catalog.branches.map((b) => r.listShortageItems(user.id, b.id).catch(() => [] as ShortageItem[])));
     return lists.flat();
   }, [user?.id]);
+  if (list.error || allItems.error) return <ErrorState error={list.error ?? allItems.error} onRetry={list.reload} />;
   if (list.loading || allItems.loading) return <SkeletonList rows={3} />;
   const itemOf = (id: string) => allItems.data?.find((i) => i.id === id);
   const shown = (list.data ?? []).filter((s) => !statuses || statuses.includes(s.status) || kept.includes(s.id));

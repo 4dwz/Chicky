@@ -1,9 +1,9 @@
 import React from 'react';
 import { View } from 'react-native';
-import { useI18n } from '../i18n';
+import { ltr, temp, useI18n } from '../i18n';
 import { Alarm, Counts } from '../data/types';
 import { percentages } from '../data/rules/engine';
-import { Card, Icon, IconName, ProgressBar, Row, Txt } from './components';
+import { Card, Icon, IconName, Pill, ProgressBar, Row, Txt } from './components';
 import { colors, space } from './theme';
 import { useLabels } from './labels';
 import { Catalog } from '../data/repository';
@@ -15,17 +15,21 @@ export function CountsCard({ counts, title, testID }: { counts: Counts; title?: 
   const pct = percentages(counts);
   const cell = (label: string, value: number, p: number, color: string) => (
     <View style={{ flex: 1, alignItems: 'center', gap: 2 }}>
-      <Txt size="xl" weight="bold" color={color} align="center">
+      <Txt size="xxl" weight="display" color={color} align="center" style={{ lineHeight: 44 }}>
         {value}
       </Txt>
       <Txt size="xs" color={colors.muted} align="center">
-        {label} · {p}%
+        {label} · {ltr(`${p}%`)}
       </Txt>
     </View>
   );
   return (
     <Card style={{ gap: space.md }} testID={testID}>
-      {title ? <Txt weight="bold">{title}</Txt> : null}
+      {title ? (
+        <Txt size="xl" weight="display">
+          {title}
+        </Txt>
+      ) : null}
       <Row>
         {cell(t('onTime'), counts.onTime, pct.onTime, colors.primary)}
         {cell(t('late'), counts.late, pct.late, counts.late ? colors.danger : colors.muted)}
@@ -34,7 +38,7 @@ export function CountsCard({ counts, title, testID }: { counts: Counts; title?: 
       <ProgressBar
         parts={[
           { value: counts.onTime, color: colors.primary },
-          { value: counts.late, color: '#E58A80' },
+          { value: counts.late, color: colors.late },
           { value: counts.missed, color: colors.danger },
         ]}
       />
@@ -54,12 +58,13 @@ export function AlarmRow({ alarm, catalog, now }: { alarm: Alarm; catalog?: Cata
   const { t, tl, lang } = useI18n();
   const L = useLabels(catalog);
   const red = alarm.kind !== 'due';
+  const isHere = catalog?.branches.length === 1;
   const icon: IconName = alarm.kind === 'out_of_range' ? 'thermometer-alert' : alarm.kind === 'no_one_on_shift' ? 'account-off-outline' : 'alarm-light';
   const day = dateKey(alarm.createdAt) === dateKey(now) ? '' : `${formatDate(dateKey(alarm.createdAt), lang)} `;
   return (
-    <Card style={{ gap: 4, borderColor: red ? colors.danger : colors.accent }} testID={`alarm-${alarm.kind}`}>
+    <Card style={{ gap: 4, borderColor: colors.border }} testID={`alarm-${alarm.kind}`}>
       <Row gap={space.sm}>
-        <Icon name={icon} color={red ? colors.danger : colors.accent} />
+        <Icon name={icon} color={red ? colors.danger : colors.accentText} />
         <Txt weight="bold" color={red ? colors.danger : colors.text} style={{ flex: 1 }}>
           {t(ALARM_TITLE[alarm.kind])}
         </Txt>
@@ -70,11 +75,57 @@ export function AlarmRow({ alarm, catalog, now }: { alarm: Alarm; catalog?: Cata
       </Row>
       <Txt weight="semibold">{tl(alarm.taskName)}</Txt>
       <Txt size="sm" color={colors.muted}>
-        {L.userName(alarm.employeeId)} · {L.branchFull(L.branchById(alarm.branchId))}
+        {L.userName(alarm.employeeId)}
+        {isHere ? '' : ' · '}
+        {isHere ? '' : L.branchShort(L.branchById(alarm.branchId))}
       </Txt>
       <Txt size="sm" color={colors.muted}>
         {t('dueAt', { time: L.clock(alarm.dueAt) })}
-        {alarm.temperature !== undefined ? ` · ${alarm.temperature} °C` : ''}
+        {alarm.temperature !== undefined ? ` · ${temp(alarm.temperature)}` : ''}
+      </Txt>
+    </Card>
+  );
+}
+
+/** One full-width entry in a menu. */
+export function MenuRow({ icon, label, hint, onPress, testID }: { icon: IconName; label: string; hint?: string; onPress: () => void; testID?: string }) {
+  const { dir } = useI18n();
+  return (
+    <Card testID={testID} onPress={onPress} style={{ minHeight: 68, justifyContent: 'center' }}>
+      <Row gap={space.md}>
+        <Icon name={icon} size={28} color={colors.primary} />
+        <View style={{ flex: 1 }}>
+          <Txt weight="bold">{label}</Txt>
+          {hint ? (
+            <Txt size="sm" color={colors.muted}>
+              {hint}
+            </Txt>
+          ) : null}
+        </View>
+        <Icon name={dir.forwardIcon} color={colors.muted} />
+      </Row>
+    </Card>
+  );
+}
+
+/** One section of a branch: who is on shift and how the day is going. */
+export function SectionCard({ icon, title, staff, counts, openNow, onPress, testID }: { icon: IconName; title: string; staff: string; counts: Counts; openNow: number; onPress?: () => void; testID?: string }) {
+  const { t } = useI18n();
+  const bad = counts.missed + counts.late > 0;
+  return (
+    <Card testID={testID} onPress={onPress} style={{ gap: 2 }}>
+      <Row gap={space.sm}>
+        <Icon name={icon} color={colors.primary} />
+        <Txt size="lg" weight="bold" style={{ flex: 1 }}>
+          {title}
+        </Txt>
+        {openNow > 0 ? <Pill tone="accent" solid label={`${t('st_due')}: ${openNow}`} /> : null}
+      </Row>
+      <Txt size="sm" color={colors.muted}>
+        {t('onShiftNow')}: {staff || t('nobody')}
+      </Txt>
+      <Txt size="sm" weight="semibold" color={bad ? colors.danger : colors.muted}>
+        {t('onTimeN', { n: counts.onTime })} · {t('lateN', { n: counts.late })} · {t('missedN', { n: counts.missed })}
       </Txt>
     </Card>
   );

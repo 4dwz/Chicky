@@ -1,11 +1,12 @@
 import React, { useMemo, useState } from 'react';
-import { Modal, Pressable, ScrollView, View } from 'react-native';
+import { Pressable, ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
 import { useRepo } from '../data/RepoProvider';
 import { useI18n } from '../i18n';
 import { formatClock, MIN } from '../lib/time';
-import { Button, Icon, IconName, Row, Toast, Txt } from './components';
-import { colors, radius, space } from './theme';
+import { AppModal, Button, Icon, IconName, Row, styles, Toast, Txt } from './components';
+import { colors, radius, space, TAP } from './theme';
+import { useAction } from './useAction';
 import { DEMO_ROLES, DemoPanelContext } from './demoContext';
 import { StringKey } from '../i18n/strings';
 
@@ -23,10 +24,10 @@ export function DemoPanelProvider({ children }: { children: React.ReactNode }) {
 
 function DemoPanel({ onClose }: { onClose: () => void }) {
   const { repo, user, now } = useRepo();
-  const { t, lang, dir } = useI18n();
+  const { t, lang, dir, count } = useI18n();
   const [confirmReset, setConfirmReset] = useState(false);
   const [note, setNote] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const action = useAction();
 
   const skip = async (ms: number) => {
     await repo.demoSkip(ms);
@@ -49,20 +50,18 @@ function DemoPanel({ onClose }: { onClose: () => void }) {
     router.replace('/');
   };
   const reset = async () => {
-    setBusy(true);
-    await repo.demoReset();
-    setBusy(false);
+    if (!(await action.run(() => repo.demoReset()))) return;
     onClose();
     router.replace('/');
   };
 
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' }} onPress={onClose}>
-        <Pressable onPress={() => {}} style={{ backgroundColor: colors.bg, borderTopLeftRadius: radius * 2, borderTopRightRadius: radius * 2, maxHeight: '92%' }}>
+    <AppModal visible transparent animationType="fade" onRequestClose={onClose}>
+      <Pressable style={styles.backdrop} onPress={onClose}>
+        <Pressable onPress={() => {}} style={styles.sheet}>
           <ScrollView contentContainerStyle={{ padding: space.lg, gap: space.md }} testID="demo-panel">
             <Row justify="space-between">
-              <Txt size="lg" weight="bold">
+              <Txt size="xl" weight="display">
                 {t('demoTools')}
               </Txt>
               <Pressable onPress={onClose} hitSlop={10} accessibilityLabel={t('close')} testID="demo-close">
@@ -76,18 +75,19 @@ function DemoPanel({ onClose }: { onClose: () => void }) {
               <Txt size="sm" color={colors.muted}>
                 {t('demoClock')}
               </Txt>
-              <Txt size="xxl" weight="bold" testID="demo-clock">
+              <Txt size="xxl" weight="display" testID="demo-clock">
                 {formatClock(now, lang)}
               </Txt>
             </View>
             <Row gap={space.sm} wrap>
               {[1, 5, 15].map((n) => (
-                <Button key={n} testID={`skip-${n}`} size="md" variant="outline" label={t('skipMin', { n })} onPress={() => skip(n * MIN)} style={{ flexGrow: 1 }} />
+                <Button key={n} testID={`skip-${n}`} size="md" variant="outline" label={`+ ${count(n, 'min')}`} onPress={() => skip(n * MIN)} style={{ flexGrow: 1 }} />
               ))}
               <Button testID="skip-60" size="md" variant="outline" label={t('skipHour')} onPress={() => skip(60 * MIN)} style={{ flexGrow: 1 }} />
             </Row>
             {user ? <Button testID="skip-next-alarm" icon="alarm" variant="accent" label={t('nextAlarm')} onPress={next} /> : null}
-            {note ? <Toast text={note} /> : null}
+            {note ? <Toast tone="accent" text={note} /> : null}
+            {action.error ? <Toast tone="accent" text={action.error} /> : null}
 
             <Txt weight="semibold" style={{ marginTop: space.sm }}>
               {t('signInAs')}
@@ -98,7 +98,7 @@ function DemoPanel({ onClose }: { onClose: () => void }) {
                   key={r.key}
                   testID={`demo-signin-${r.key}`}
                   onPress={() => signIn(r.username)}
-                  style={[dir.row, { alignItems: 'center', gap: space.md, padding: space.md, backgroundColor: colors.surface, borderRadius: radius, borderWidth: 1, borderColor: user?.username === r.username ? colors.primary : colors.border }]}
+                  style={[dir.row, { alignItems: 'center', gap: space.md, padding: space.md, minHeight: TAP, backgroundColor: colors.surface, borderRadius: radius, borderWidth: 1, borderColor: user?.username === r.username ? colors.primary : colors.border }]}
                 >
                   <Icon name={r.icon as IconName} color={colors.primary} />
                   <Txt weight="medium" style={{ flex: 1 }}>
@@ -115,13 +115,13 @@ function DemoPanel({ onClose }: { onClose: () => void }) {
                 <Txt weight="semibold">{t('resetConfirm')}</Txt>
                 <Row gap={space.sm}>
                   <Button size="md" variant="outline" label={t('cancel')} onPress={() => setConfirmReset(false)} style={{ flex: 1 }} />
-                  <Button testID="reset-confirm" size="md" label={t('resetYes')} loading={busy} onPress={reset} style={{ flex: 1 }} />
+                  <Button testID="reset-confirm" size="md" label={t('resetYes')} loading={action.busy} onPress={reset} style={{ flex: 1 }} />
                 </Row>
               </View>
             )}
           </ScrollView>
         </Pressable>
       </Pressable>
-    </Modal>
+    </AppModal>
   );
 }

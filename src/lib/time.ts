@@ -18,6 +18,15 @@ export function dateKey(ms: number): string {
   return `${y}-${m}-${day}`;
 }
 
+/**
+ * A working day runs from 5 AM to 5 AM, so closing tasks done (or missed)
+ * after midnight still belong to the night that just ended.
+ */
+export const DAY_CUTOFF_MIN = 5 * 60;
+export function businessDate(ms: number): string {
+  return dateKey(ms - DAY_CUTOFF_MIN * MIN);
+}
+
 /** UTC ms of Amman midnight at the start of the given date key. */
 export function startOfDay(key: string): number {
   const [y, m, d] = key.split('-').map(Number);
@@ -63,7 +72,7 @@ export function formatHhmm(hhmm: string, lang: 'ar' | 'en'): string {
   const am = h24 < 12;
   const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
   const suffix = lang === 'ar' ? (am ? 'ص' : 'م') : am ? 'AM' : 'PM';
-  return `${h12}:${String(m).padStart(2, '0')} ${suffix}`;
+  return `${h12}:${String(m).padStart(2, '0')}\u00A0${suffix}`;
 }
 
 const MONTHS_AR = ['كانون الثاني', 'شباط', 'آذار', 'نيسان', 'أيار', 'حزيران', 'تموز', 'آب', 'أيلول', 'تشرين الأول', 'تشرين الثاني', 'كانون الأول'];

@@ -1,61 +1,48 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, TextInput, View } from 'react-native';
-import { Redirect, router } from 'expo-router';
+import { View } from 'react-native';
 import { useQuery, useRepo } from '../data/RepoProvider';
 import { useI18n } from '../i18n';
-import { ShortageCategory } from '../data/types';
-import { Button, Card, Header, Screen, SectionTitle, SkeletonList, Toast, Txt } from '../ui/components';
-import { colors, fonts, radius, space } from '../ui/theme';
+import { Button, Card, Chip, ErrorState, Field, Header, Screen, SectionTitle, SkeletonList, Toast } from '../ui/components';
+import { space } from '../ui/theme';
 import { useCatalog, useLabels } from '../ui/labels';
 import { QtyInput } from '../ui/shortages';
-
-const ORDER: ShortageCategory[] = ['meat', 'bread', 'cheese', 'veg', 'sauce', 'sides'];
+import { ItemPicker } from '../ui/ItemPicker';
+import { Guard } from '../ui/Guard';
+import { useAction, useDelayedBack } from '../ui/useAction';
 
 /** Warehouse records something it sent to a branch without a request, so the owner still sees every movement. */
 export default function WarehouseSend() {
-  const { repo, user, ready } = useRepo();
-  const { t, tl, dir } = useI18n();
+  const { t } = useI18n();
+  return (
+    <Guard roles={['warehouse', 'owner']} title={t('warehouseSend')}>
+      <Form />
+    </Guard>
+  );
+}
+
+function Form() {
+  const { repo, user } = useRepo();
+  const { t, tl } = useI18n();
   const catalog = useCatalog();
   const L = useLabels(catalog.data);
+  // No branch is chosen in advance: stock recorded for the wrong branch is hard to notice later.
   const [branchId, setBranchId] = useState<string | null>(null);
-  const [category, setCategory] = useState<ShortageCategory | null>(null);
   const [itemId, setItemId] = useState<string | null>(null);
   const [qty, setQty] = useState(1);
   const [note, setNote] = useState('');
-  const [saving, setSaving] = useState(false);
   const [done, setDone] = useState(false);
-
+  const action = useAction();
+  const backSoon = useDelayedBack();
   const branches = useMemo(() => [...(catalog.data?.branches ?? [])].sort((a, b) => a.sortOrder - b.sortOrder), [catalog.data]);
-  const bId = branchId ?? branches[0]?.id ?? null;
-  const items = useQuery((r) => (user && bId ? r.listShortageItems(user.id, bId) : Promise.resolve([])), [user?.id, bId]);
-  const categories = useMemo(() => ORDER.filter((c) => items.data?.some((i) => i.category === c)), [items.data]);
-  const cat = category && categories.includes(category) ? category : (categories[0] ?? null);
-  const list = (items.data ?? []).filter((i) => i.category === cat);
+  const items = useQuery((r) => r.listShortageItems(user!.id, branchId!), [user?.id, branchId], { enabled: !!branchId });
   const item = items.data?.find((i) => i.id === itemId);
 
-  if (ready && !user) return <Redirect href="/login" />;
-  if (ready && user && user.role !== 'warehouse' && user.role !== 'owner') return <Redirect href="/" />;
-
   const send = async () => {
-    if (!user || !bId || !itemId || !(qty > 0)) return;
-    setSaving(true);
-    try {
-      await repo.createWarehouseSend(user.id, { branchId: bId, itemId, qty, note });
-      setDone(true);
-      setTimeout(() => router.back(), 900);
-    } finally {
-      setSaving(false);
-    }
+    if (!branchId || !itemId) return;
+    if (!(await action.run(() => repo.createWarehouseSend(user!.id, { branchId, itemId, qty, note })))) return;
+    setDone(true);
+    backSoon(900);
   };
-
-  const chip = (active: boolean) => ({
-    paddingHorizontal: space.md,
-    paddingVertical: space.md,
-    borderRadius: radius,
-    borderWidth: 1.5,
-    borderColor: active ? colors.primary : colors.border,
-    backgroundColor: active ? colors.primarySoft : colors.surface,
-  });
 
   return (
     <Screen
@@ -65,80 +52,50 @@ export default function WarehouseSend() {
         done ? (
           <Toast text={t('sendRecorded')} />
         ) : (
-          <Button testID="send-unrequested" icon="truck-delivery-outline" label={t('send')} disabled={!itemId || !(qty > 0)} loading={saving} onPress={send} />
+          <>
+            {action.error ? <Toast tone="accent" text={action.error} /> : null}
+            <Button testID="send-unrequested" icon="truck-delivery-outline" label={t('send')} disabled={!item || !(qty > 0)} loading={action.busy} onPress={send} />
+          </>
         )
       }
     >
-      {catalog.loading ? (
+      {!catalog.data ? (
         <SkeletonList rows={3} />
       ) : (
         <>
           <SectionTitle title={t('chooseBranch')} />
           <View style={{ gap: space.sm }}>
             {branches.map((b) => (
-              <Pressable
+              <Chip
                 key={b.id}
                 testID={`branch-${b.id}`}
+                label={L.branchShort(b)}
+                sub={tl(b.landmark) || undefined}
+                active={b.id === branchId}
                 onPress={() => {
                   setBranchId(b.id);
                   setItemId(null);
                 }}
-                style={chip(b.id === bId)}
-              >
-                <Txt weight="semibold">{L.branchBrands(b)}</Txt>
-                <Txt size="sm" color={colors.muted}>
-                  {L.branchLocation(b)}
-                </Txt>
-              </Pressable>
+                style={{ justifyContent: 'flex-start', minHeight: 56 }}
+              />
             ))}
           </View>
-
-          <SectionTitle title={t('chooseCategory')} />
-          <View style={[dir.row, { flexWrap: 'wrap', gap: space.sm }]}>
-            {categories.map((c) => (
-              <Pressable
-                key={c}
-                testID={`cat-${c}`}
-                onPress={() => {
-                  setCategory(c);
-                  setItemId(null);
-                }}
-                style={chip(c === cat)}
-              >
-                <Txt weight="semibold">{t(`cat_${c}`)}</Txt>
-              </Pressable>
-            ))}
-          </View>
-
-          <SectionTitle title={t('chooseItem')} />
-          <View style={[dir.row, { flexWrap: 'wrap', gap: space.sm }]}>
-            {list.map((i) => (
-              <Pressable key={i.id} testID={`item-${i.name.en}`} onPress={() => setItemId(i.id)} style={[chip(i.id === itemId), { minWidth: '47%', flexGrow: 1 }]}>
-                <Txt weight="semibold" align="center">
-                  {tl(i.name)}
-                </Txt>
-              </Pressable>
-            ))}
-          </View>
-
+          {!branchId ? null : items.error ? (
+            <ErrorState error={items.error} onRetry={items.reload} />
+          ) : items.loading ? (
+            <SkeletonList rows={2} />
+          ) : (
+            <ItemPicker key={branchId} items={items.data ?? []} value={itemId} onChange={setItemId} />
+          )}
           {item ? (
             <>
               <SectionTitle title={t('quantity')} />
               <Card>
                 <QtyInput testID="unrequested-qty" value={qty} onChange={setQty} unit={tl(item.unit)} />
               </Card>
-
-              <SectionTitle title={t('noteOptional')} />
-              <TextInput
-                testID="unrequested-note"
-                value={note}
-                onChangeText={setNote}
-                maxLength={200}
-                style={[
-                  dir.textStart,
-                  { fontFamily: fonts.regular, fontSize: 17, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius, padding: space.md, color: colors.text },
-                ]}
-              />
+              <View style={{ marginTop: space.lg }}>
+                <Field testID="unrequested-note" label={t('noteOptional')} value={note} onChangeText={setNote} maxLength={200} />
+              </View>
             </>
           ) : null}
         </>
