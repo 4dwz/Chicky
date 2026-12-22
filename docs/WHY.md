@@ -73,7 +73,7 @@ The 4 branches:
 - No gradients, shadows, glass effects, emojis or purple. Corner radius is small (4).
 - The look comes from a chicken shop counter: a checkered paper strip under the header, and what is due now as a mustard kitchen ticket with a torn edge. Those are the only decorations.
 - **The main action is always at the bottom of the screen,** where the thumb is, and so are the tabs. A task has one big button that is always the next step: scan, then camera, then done.
-- **The owner's first screen answers one question:** what was missed, by whom, at which branch. Comparing branches is the second tab.
+- **The owner's first screen answers one question:** what was missed, by whom, at which branch. Comparing branches is the second tab. The owner reads the reason but does not write it: the branch manager was there and talks to the employee. "No reason yet" tells the owner which manager to call.
 - **Ask before what cannot be taken back:** ending a shift, leaving unsaved work, a temperature outside the range, signing out. The safe answer is the big button.
 - Built for busy kitchens and cheap phones:
   - big buttons;
@@ -121,7 +121,7 @@ The 4 branches:
 ## How it was tested
 
 - `npm test`: 43 unit tests on the rules and storage (status, alarms, roles, report, shortages, reset, audit bugs).
-- `e2e/demo-walkthrough.cjs` and `e2e/edge-cases.cjs`: Playwright runs on the web build at phone size with a fake camera, in Arabic and English (36 and 40 checks). See `README.md`. Screens carry `testID`s for this.
+- `e2e/demo-walkthrough.cjs` and `e2e/edge-cases.cjs`: Playwright runs on the web build at phone size with a fake camera, in Arabic and English (37 and 40 checks). See `README.md`. Screens carry `testID`s for this.
 - Typecheck (`npm run typecheck`), lint (`npx expo lint`) and Android/iOS bundling (`npx expo export -p android -p ios`).
 - **Not yet tested on a real phone.** The camera, QR scanner, sound, vibration and right-to-left layout need a check on a real iPhone and Android.
 

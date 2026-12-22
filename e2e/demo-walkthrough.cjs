@@ -212,6 +212,7 @@ function check(name, ok, detail = '') {
   await shot('owner-missed');
   const own = await text();
   check('6. first owner screen names who missed what, and where', [L('عمر خليل', 'Omar Khalil'), L('الحمام', 'bathroom'), L('تشيكي · خلدا', 'Chicky · Khalda'), T(`reason_busy`), NOTE].every((x) => own.includes(x)));
+  check('6. owner reads reasons but cannot write them', (await visible('no-reason')) && (await page.locator('[data-testid="add-reason"]:visible').count()) === 0);
   await tap('count-tabarbour');
   check('6. tapping a branch keeps only that branch', (await onScreen('missed-tabarbour').isVisible()) && !(await visible('missed-khalda-top', 500)));
   await tap('day-1');
@@ -307,6 +308,7 @@ function check(name, ok, detail = '') {
   const afterReset = await text();
   check('8. reset puts the clock back to 10:45', afterReset.includes('10:45'));
   await tap('task-dough_temp');
+  await visible('open-camera');
   check('8. dough temperature is due again after reset', (await text()).includes(T('st_due')));
   await shot('after-reset');
 

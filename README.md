@@ -67,7 +67,7 @@ The reasons behind the main decisions (data on the phone, rules, right-to-left, 
 
 - 43 unit tests for the rules and the storage (status, alarms, roles, report, shortages, reset, and one per bug fixed in the December 2026 audit): `npm test`
 - Two browser runs on the web build at phone size with a fake camera, each in Arabic and in English. Start `npx expo start --web --port 8081` first.
-  - `node e2e/demo-walkthrough.cjs ar` (or `en`): all 8 demo steps, role limits, out-of-range temperature, reset. 36 checks.
+  - `node e2e/demo-walkthrough.cjs ar` (or `en`): all 8 demo steps, role limits, out-of-range temperature, reset. 37 checks.
   - `node e2e/edge-cases.cjs ar` (or `en`): double taps, no internet, full phone storage, unsaved work, wrong links, every page opened by every role, work after midnight. 40 checks.
 - Typecheck (`npm run typecheck`) and lint (`npx expo lint`) pass.
 - Android and iOS bundles build (`npx expo export -p android -p ios`).
