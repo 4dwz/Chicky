@@ -136,6 +136,7 @@ export interface Repository {
   getReasons(userId: string, branchId: string, date?: string): Promise<Reason[]>;
   /** Everything missed, late or out of range, for every branch this person may see. */
   getIssues(userId: string, date?: string): Promise<IssueGroup[]>;
+  /** Branch manager only. */
   setReason(userId: string, input: { instanceKeys: string[]; employeeId?: string; code: ReasonCode; note?: string }): Promise<void>;
   getBranchSummaries(userId: string, range: 'today' | '30d'): Promise<BranchSummary[]>;
   getCalendar(userId: string, branchId: string): Promise<DayCell[]>;

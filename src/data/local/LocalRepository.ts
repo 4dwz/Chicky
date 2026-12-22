@@ -475,7 +475,8 @@ export class LocalRepository implements Repository {
 
   async setReason(userId: string, input: { instanceKeys: string[]; employeeId?: string; code: Reason['code']; note?: string }) {
     const u = this.user(userId);
-    if (u.role !== 'manager' && u.role !== 'owner') throw new AccessError();
+    // The branch manager was there and talks to the employee. The owner only reads the answer.
+    if (u.role !== 'manager') throw new AccessError();
     for (const key of input.instanceKeys) {
       const branchId = this.branchOfKey(key);
       if (!branchId) throw new Error('task_not_found');

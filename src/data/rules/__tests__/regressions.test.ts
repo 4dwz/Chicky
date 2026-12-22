@@ -172,6 +172,7 @@ describe('who may do what', () => {
       assert.deepEqual(await repo.getBranchSummaries(id, 'today'), []);
     }
     await assert.rejects(repo.setReason('u_yousef', { instanceKeys: [await doughKey()], code: 'busy' }), AccessError);
+    await assert.rejects(repo.setReason('u_owner', { instanceKeys: [await doughKey()], code: 'busy' }), AccessError);
     await assert.rejects(repo.setReason('u_fadi', { instanceKeys: [await doughKey()], code: 'busy' }), AccessError);
   });
 

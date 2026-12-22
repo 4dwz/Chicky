@@ -140,6 +140,7 @@ export const ar = {
   groups: 'بدل مجموعات الواتساب',
 
   whoMissed: 'مين تأخر أو ما عمل مهامه',
+  noReasonYet: 'لسا بدون سبب',
   addReason: 'اكتب السبب',
   editReason: 'عدّل السبب',
   reasonTitle: 'السبب',
@@ -492,6 +493,7 @@ export const en: Record<StringKey, string> = {
   groups: 'Instead of WhatsApp groups',
 
   whoMissed: 'Who was late or missed tasks',
+  noReasonYet: 'No reason yet',
   addReason: 'Add reason',
   editReason: 'Edit reason',
   reasonTitle: 'Reason',

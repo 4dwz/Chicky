@@ -15,6 +15,7 @@ const MAX_TIMES = 6;
 /**
  * One thing to ask an employee about: who, which task, when, and the answer.
  * Repeats of the same task are one line with one reason.
+ * The manager writes the reason, the owner only reads it.
  */
 export function IssueRow({ group, showPerson = true, last }: { group: IssueGroup; showPerson?: boolean; last?: boolean }) {
   const { repo, user } = useRepo();
@@ -26,6 +27,7 @@ export function IssueRow({ group, showPerson = true, last }: { group: IssueGroup
   const [code, setCode] = useState<ReasonCode | null>(null);
   const [note, setNote] = useState('');
   const action = useAction();
+  const canWrite = user?.role === 'manager';
 
   const edit = () => {
     setCode(reason?.code ?? null);
@@ -72,7 +74,12 @@ export function IssueRow({ group, showPerson = true, last }: { group: IssueGroup
                 <Pill tone="neutral" label={t('recheck')} />
               </View>
             ) : null}
-            {!editing && !reason ? <Button testID="add-reason" size="sm" variant="outline" label={t('addReason')} onPress={edit} style={{ paddingHorizontal: space.md, marginTop: 2 }} /> : null}
+            {!canWrite && !reason ? (
+              <Txt size="xs" color={colors.muted} testID="no-reason">
+                {t('noReasonYet')}
+              </Txt>
+            ) : null}
+            {canWrite && !editing && !reason ? <Button testID="add-reason" size="sm" variant="outline" label={t('addReason')} onPress={edit} style={{ paddingHorizontal: space.md, marginTop: 2 }} /> : null}
           </View>
       </Row>
 
@@ -94,14 +101,14 @@ export function IssueRow({ group, showPerson = true, last }: { group: IssueGroup
           </Row>
         </View>
       ) : reason ? (
-        <Pressable accessibilityRole="button" accessibilityLabel={t('editReason')} onPress={edit} style={{ minHeight: TAP, justifyContent: 'center' }}>
+        <Pressable disabled={!canWrite} accessibilityRole={canWrite ? 'button' : 'text'} accessibilityLabel={canWrite ? t('editReason') : undefined} onPress={edit} style={{ minHeight: TAP, justifyContent: 'center' }}>
           <Row gap={space.sm}>
             <Icon name="comment-text-outline" size={22} color={colors.primary} />
             <Txt size="sm" weight="medium" style={{ flex: 1 }} testID="reason-line">
               {t(`reason_${reason.code}`)}
               {reason.note ? `: ${reason.note}` : ''}
             </Txt>
-            <Icon name="pencil-outline" size={22} color={colors.primary} />
+            {canWrite ? <Icon name="pencil-outline" size={22} color={colors.primary} /> : null}
           </Row>
         </Pressable>
       ) : null}
